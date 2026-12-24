@@ -35,7 +35,6 @@ namespace ns3
 TiledDashClientHelper::TiledDashClientHelper()
 {
     m_factory.SetTypeId("ns3::TiledDashClient");
-    //m_factory.Set("ServerAddress", AddressValue(address));
 }
 TiledDashClientHelper::TiledDashClientHelper(const Address& address)
 {

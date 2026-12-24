@@ -19,8 +19,7 @@
  *
  * Converted to tiled dash application by:
  *  - Ahmed Zahran <ahmed.zahran@ucc.ie>
- *  - Rijad Fethagic<rfetahgic1@.etf.unsa.ba>
- *  - Darijo Raca<draca@etf.unsa.ba>
+ *
  */
 
 #ifndef TILED_DASH_HELPER_H
@@ -108,7 +107,6 @@ class TiledDashServerHelper
      * TiledDashServer applications.
      * \param address The address of the server.  [Zahran: DELETE - not needed]
      */
-    //TiledDashServerHelper(const Address& address);
     TiledDashServerHelper();
 
     /**
