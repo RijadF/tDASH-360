@@ -94,7 +94,7 @@ private:
   std::string m_qualityRatesString;
   std::vector<double> m_qualityRates;
 
-  std::string m_povFile; 
+  std::string m_povFile; //varijable vezane za tu klasu specificno
   std::string m_throughputTraceFile;
   
   Time m_maxBufferDuration;

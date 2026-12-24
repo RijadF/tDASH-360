@@ -47,9 +47,6 @@ public:
   // The registered callback will be invoked with the socket, packet, and source address
   typedef Callback<void, Ptr<Socket>, Ptr<Packet>, const Address&> DataReceivedCallback;
   void SetDataReceivedCallback (DataReceivedCallback callback);
-  //testing
-  //typedef Callback<void, Ptr<Socket>> SocketErrorCallback;
-  //void SetSocketErrorCallback (SocketErrorCallback cb);
 private:
   void CreateSocket ();
   //added
@@ -63,7 +60,6 @@ private:
   void SocketSentData (Ptr<Socket> socket, uint32_t bytesSent); // Optional: for send buffer management
 
   void CollectThroughputSamples ();
-
 
   uint32_t m_nSockets;
   Time m_samplingInterval;

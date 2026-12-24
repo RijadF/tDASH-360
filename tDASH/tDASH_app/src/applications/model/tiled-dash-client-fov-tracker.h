@@ -2,7 +2,26 @@
 #define TILED_DASH_CLIENT_FOV_TRACKER_H
 
 #include "ns3/object.h"
-#include "ns3/core-module.h"
+#include "ns3/boolean.h"
+#include "ns3/callback.h"
+#include "ns3/double.h"
+#include "ns3/enum.h"
+#include "ns3/event-id.h"
+#include "ns3/integer.h"
+#include "ns3/log.h"
+#include "ns3/nstime.h"
+#include "ns3/object.h"
+#include "ns3/pointer.h"
+#include "ns3/ptr.h"
+#include "ns3/random-variable-stream.h"
+#include "ns3/simulator.h"
+#include "ns3/string.h"
+#include "ns3/traced-callback.h"
+#include "ns3/traced-value.h"
+#include "ns3/type-id.h"
+#include "ns3/uinteger.h"
+#include "ns3/vector.h"
+
 #include "ns3/simulator.h"
 #include "ns3/log.h"
 #include "ns3/ptr.h"
@@ -25,7 +44,6 @@ struct PoV {
     double roll;  // Roll angle in degrees
     Time timestamp; // Timestamp of the POV data
 };
-
 
 class TiledDashClientFovTracker : public Object {
 public:
@@ -56,7 +74,7 @@ public:
     std::vector<int> GetPredictedFovTiles() const {
         return m_predictedFovTiles;
     }
-    
+    //dodane nove metode 16.08
     /**
      * Generate prediction file from original PoV file
      * \param inputPovFile Path to input PoV file
@@ -99,7 +117,8 @@ private:
 
      // Prediction Algorithms
     std::vector<PoV> PredictIdealFov();
-
+        // FIX K36: run-time linear regression over the PoV history
+    std::vector<PoV> PredictLinearRegressionFov();
     // Conversion functions
     PoV QuaternionToEuler(double x, double y, double z, double w, Time timestamp);
     PoV EulerToQuaternion(double yaw, double pitch, double roll, Time timestamp);
@@ -129,7 +148,8 @@ private:
     Ptr<TiledDashClient> m_client; // Pointer to the TiledDashClient instance
     ProjectionType m_projectionType;    // Video projection type
     FovTrackingAlgorithm m_fovPredictionAlgorithm; // FoV prediction algorithm
-    bool m_isTracking; 
+    bool m_isTracking; //varijabla za pracenje
+    //dodane nove metode .h file 16.08
     /**
      * Generate ideal FoV prediction (perfect future knowledge)
      * \param originalPovs Vector of original PoV data

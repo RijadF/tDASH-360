@@ -44,6 +44,18 @@ uint32_t TiledDashHeader::GetSerializedSize() const {
     // Size of horTiles (uint32_t)
     // Size of verTiles (uint32_t)
     // Size of packetSize (uint32_t)
+    //old code below 
+    /*
+    return sizeof(uint8_t) + 
+           sizeof(uint16_t) + m_videoName.length() + 
+           sizeof(double) + 
+           sizeof(uint32_t) + 
+           sizeof(uint32_t) +
+           sizeof(int32_t) + 
+           sizeof(uint32_t) + 
+           sizeof(uint32_t) +
+           sizeof(uint32_t);
+    */
     return sizeof(uint8_t) +                    // m_messageType
            sizeof(uint16_t) + m_videoName.length() + // videoName length + content
            sizeof(uint32_t) +                   // m_horTiles
@@ -131,6 +143,7 @@ uint32_t TiledDashHeader::Deserialize(Buffer::Iterator start)
     return start.GetDistanceFrom(original);
 }
 
+//iznad dodano
 void TiledDashHeader::Print(std::ostream& os) const {
     NS_LOG_FUNCTION(this << &os);
     os << "(Type: ";

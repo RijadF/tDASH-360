@@ -14,12 +14,11 @@ namespace ns3 {
   int fovScore;  
   bool isViewed;
   Time stallDuration;
-  Time requestTime; 
+  Time requestTime; //add this!
   Time receiveTime;
-  double throughputBps; 
-  double netRate; 
+  double throughputBps; // Add this line
+  double netRate; //ADded
   
-  //TileInfo(): size(0),fovScore(-1), isViewed(0), stallDuration(0) {}
   TileInfo(): 
     tileId(0), 
     quality(0), 
@@ -35,8 +34,6 @@ namespace ns3 {
     netRate(0.0) 
   {}
 };
-
-
 
 }
 #endif // TILED_DASH_CLIENT_COMMON_H

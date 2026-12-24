@@ -53,6 +53,7 @@ private:
     TracedCallback<Ptr<const Packet>> m_txTrace;
     TracedCallback<Ptr<const Packet>, const Address&> m_rxTrace;
     TracedCallback<const Time&, const Address&> m_rxDelayTrace;
+    //Dole ispod naknadno dodano
     // Per-socket state for bulk sending
     struct SocketState {
         Ptr<Packet> unsentPacket;
@@ -62,7 +63,7 @@ private:
         bool connected;
         TiledDashHeader responseHeader;
         
-        SocketState() : unsentPacket(nullptr), totBytes(0), maxBytes(0), sendSize(1440), connected(true) {} //was 1024
+        SocketState() : unsentPacket(nullptr), totBytes(0), maxBytes(0), sendSize(1440), connected(true) {} //bilo 1024
     };
 
     std::map<Ptr<Socket>, SocketState> m_socketStates;

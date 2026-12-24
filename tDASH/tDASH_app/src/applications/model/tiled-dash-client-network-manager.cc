@@ -19,7 +19,6 @@
 #include "ns3/config.h"
 #include <algorithm> // For std::remove
 
-
 namespace ns3 {
 
 NS_LOG_COMPONENT_DEFINE ("TiledDashClientNetworkManager");
@@ -42,20 +41,17 @@ TiledDashClientNetworkManager::GetTypeId (void)
   return tid;
 }
 
-
 TiledDashClientNetworkManager::TiledDashClientNetworkManager ()
      : m_samplingInterval(Seconds(1.0)), m_node(nullptr), m_client(nullptr)
 {
   NS_LOG_FUNCTION (this);
 }
 
-
 TiledDashClientNetworkManager::~TiledDashClientNetworkManager ()
 {
   NS_LOG_FUNCTION (this);
   // StopApplication should have cleaned up sockets and events
 }
-
 
 void
 TiledDashClientNetworkManager::SetNumberOfSockets (uint32_t nSockets)
@@ -74,8 +70,6 @@ TiledDashClientNetworkManager::SetClient(Ptr<TiledDashClient> client)
 {
     m_client = client;
 }
-
-
 
 void
 TiledDashClientNetworkManager::StartApplication ()
@@ -114,9 +108,6 @@ TiledDashClientNetworkManager::StopApplication ()
         socket->SetCloseCallbacks(MakeNullCallback<void, Ptr<Socket>>(), 
                                   MakeNullCallback<void, Ptr<Socket>>());
         socket->SetSendCallback(MakeNullCallback<void, Ptr<Socket>, uint32_t>());
-        //if (m_client && m_client->GetNetworkTracker()) {
-        //  m_client->GetNetworkTracker()->RemoveSocketHistory(socket);
-        //}
         socket->Close ();
       }
     }
@@ -124,7 +115,6 @@ TiledDashClientNetworkManager::StopApplication ()
   m_socketActivity.clear();
   m_socketReceivedData.clear();
 }
-
 Ptr<TcpSocket>
 TiledDashClientNetworkManager::GetIdleSocket ()
 {
@@ -164,7 +154,6 @@ TiledDashClientNetworkManager::ReleaseSocket (Ptr<TcpSocket> socket)
       NS_LOG_WARN("Attempted to release a socket not in activity map or null: " << socket);
     }
 }
-
 void
 TiledDashClientNetworkManager::SendData (Ptr<TcpSocket> socket, Ptr<Packet> packet)
 {
@@ -224,7 +213,6 @@ TiledDashClientNetworkManager::DataReceivedOnSocket (Ptr<Socket> socket)
     NS_LOG_DEBUG("Socket " << socket << " has no more data to read");
   }
 }
-
 bool
 TiledDashClientNetworkManager::IsSocketActive (Ptr<TcpSocket> socket)
 {
@@ -243,7 +231,7 @@ TiledDashClientNetworkManager::SetDataReceivedCallback (DataReceivedCallback cal
     NS_LOG_INFO("Entered in SetDataReceivedCallback function");
     m_dataReceivedCallback = callback;
 }
-
+//There was a problem with Address type in the original code, so I fixed it to use InetSocketAddress directly.
 void
 TiledDashClientNetworkManager::CreateSocket ()
 {
@@ -295,32 +283,18 @@ void TiledDashClientNetworkManager::ConnectionSucceeded (Ptr<Socket> socket)
 
 void TiledDashClientNetworkManager::ConnectionFailed (Ptr<Socket> socket)
 {
-    //if (!m_socketErrorCallback.IsNull()) {
-    //    m_socketErrorCallback(socket);
-    //}
     NS_LOG_INFO("Entered in ConnectionFailed function");
     NS_LOG_ERROR ("Socket " << socket << " failed to connect to " << m_client->GetServerAddress() << ":" << m_client->GetServerPort());
-    //if (m_client && m_client->GetNetworkTracker()) {
-    //  m_client->GetNetworkTracker()->RemoveSocketHistory(socket);
-    //}
-    // Remove the failed socket from the pool and maps
     m_socketPool.erase(std::remove(m_socketPool.begin(), m_socketPool.end(), DynamicCast<TcpSocket>(socket)), m_socketPool.end());
     m_socketActivity.erase(socket);
     m_socketReceivedData.erase(socket);
     // Optionally, try to create a new socket to maintain pool size
     CreateSocket(); 
 }
-//*/
 void TiledDashClientNetworkManager::NormalClose (Ptr<Socket> socket)
 {
-    //if (!m_socketErrorCallback.IsNull()) {
-    //    m_socketErrorCallback(socket);
-    //}
     NS_LOG_INFO("Entered in ClosedNormally function");
     NS_LOG_INFO ("Socket " << socket << " closed normally by remote peer.");
-    //if (m_client && m_client->GetNetworkTracker()) {
-    //  m_client->GetNetworkTracker()->RemoveSocketHistory(socket);
-    //}
     m_socketActivity.erase(socket);
     m_socketReceivedData.erase(socket);
     m_socketPool.erase(std::remove(m_socketPool.begin(), m_socketPool.end(), DynamicCast<TcpSocket>(socket)), m_socketPool.end());
@@ -330,14 +304,8 @@ void TiledDashClientNetworkManager::NormalClose (Ptr<Socket> socket)
 
 void TiledDashClientNetworkManager::ErrorClose (Ptr<Socket> socket)
 {
-    //if (!m_socketErrorCallback.IsNull()) {
-    //  m_socketErrorCallback(socket);
-    //}
     NS_LOG_INFO("Entered in ErrorClose function");
     NS_LOG_ERROR ("Socket " << socket << " closed due to an error.");
-    //if (m_client && m_client->GetNetworkTracker()) {
-    //  m_client->GetNetworkTracker()->RemoveSocketHistory(socket);
-    //}
     m_socketActivity.erase(socket);
     m_socketReceivedData.erase(socket);
     m_socketPool.erase(std::remove(m_socketPool.begin(), m_socketPool.end(), DynamicCast<TcpSocket>(socket)), m_socketPool.end());
@@ -352,7 +320,6 @@ void TiledDashClientNetworkManager::SocketSentData (Ptr<Socket> socket, uint32_t
     // This callback is useful if you need to manage sending large data amounts
     // and need to know when buffer space is available again.
 }
-
 
 void
 TiledDashClientNetworkManager::SetSamplingInterval (Time interval)
@@ -413,23 +380,17 @@ TiledDashClientNetworkManager::CollectThroughputSamples ()
       return; // Do not reschedule if interval is zero
   }
 
-  NS_LOG_INFO("Collecting throughput samples for " << m_socketReceivedData.size() << " sockets.");
+  // FIX K5: the tracker's TIME_BASED estimate reads ONE overall history (key nullptr), but the old loop
+  // submitted one sample per socket, so the estimate never found data and returned 0. Now the bytes
+  // of all sockets in the interval are summed into one overall sample.
+  uint64_t bytesInInterval = 0;
   for (auto const& pair : m_socketReceivedData)
     {
-      Ptr<Socket> socket = pair.first;
-      uint32_t receivedDataSinceLastSample = pair.second;
-      // Throughput = (Bits received in interval) / (Interval duration in seconds)
-      double throughputBps = (static_cast<double> (receivedDataSinceLastSample) * 8.0) / m_samplingInterval.GetSeconds ();
-      
-      // Assuming SubmitTileThroughput is the correct method on NetworkTracker
-      // It might need adjustment based on NetworkTracker's actual interface
-      // For instance, it might expect total bytes and timestamp, or just the rate.
-      // For now, sending the calculated rate.
-      networkTracker->SubmitThroughput(socket, throughputBps); // Example: Submit overall sample
-      // Or if it needs per-socket: networkTracker->SubmitSocketSample(socket, throughputBps);
-
-      NS_LOG_INFO ("Socket " << socket << " (Interval Data: " << receivedDataSinceLastSample << " bytes) -> Throughput: " << throughputBps << " bps");
+      bytesInInterval += pair.second;
     }
+  double throughputBps = (static_cast<double> (bytesInInterval) * 8.0) / m_samplingInterval.GetSeconds ();
+  networkTracker->SubmitThroughput(nullptr, throughputBps);
+  NS_LOG_INFO ("Time-based sample: " << bytesInInterval << " bytes in " << m_samplingInterval.GetSeconds () << "s -> " << throughputBps << " bps");
 
   // Reset the received data counts for the next interval for all tracked sockets
   for (auto& pair : m_socketReceivedData) {
@@ -443,7 +404,5 @@ TiledDashClientNetworkManager::CollectThroughputSamples ()
     m_samplingEvent = Simulator::Schedule (m_samplingInterval, &TiledDashClientNetworkManager::CollectThroughputSamples, this);
   }
 }
-
-//Ptr<TcpSocket> TiledDashClientNetworkManager::GetSocket(uint32_t i) const { if (i < m_socketPool.size()) { return m_socketPool[i]; } return nullptr; }
 
 } // namespace ns3

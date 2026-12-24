@@ -9,11 +9,11 @@
 #include "ns3/simulator.h"
 #include "ns3/socket.h"
 #include "ns3/tcp-socket-factory.h"
-// #include "ns3/tcp-socket.h" // Already included via tiled-dash-server.h indirectly or not strictly needed here
 #include "ns3/uinteger.h"
 #include "ns3/buffer.h" // For Buffer::Iterator if used, though not directly here
 #include <fstream>
 #include <sstream>
+#include <cmath>
 #include <vector>
 #include <string> // For std::to_string
 
@@ -136,7 +136,6 @@ void TiledDashServer::NewConnectionCreatedCallback(Ptr<Socket> socket, const Add
     socket->SetSendCallback(MakeCallback(&TiledDashServer::SendCallback, this)); // Optional: handle flow control
 }
 
-
 void TiledDashServer::NormalCloseCallback(Ptr<Socket> socket) {
     NS_LOG_FUNCTION(this << socket);
     // Clean up socket state
@@ -151,8 +150,6 @@ void TiledDashServer::ErrorCloseCallback(Ptr<Socket> socket) {
     socket->Close();
 }
 
-
-
 void TiledDashServer::ReceivedDataCallback(Ptr<Socket> socket) {
     NS_LOG_FUNCTION(this << socket);
     Ptr<Packet> packet;
@@ -162,13 +159,9 @@ void TiledDashServer::ReceivedDataCallback(Ptr<Socket> socket) {
             break;
         }
         m_rxTrace(packet, from); // Trace received packet
-        // Add delay trace if timestamp is enabled on packet
-        //Time rcvTime = Simulator::Now();
-        //m_rxDelayTrace(rcvTime - packet->GetCreationTime(), from); // Example, if packet has creation time. Packet still does not have it thats why Callback in main is not working
 
         TiledDashHeader request = ParseRequest(packet);
         NS_LOG_INFO("Received request: " << request.ToString());
-
 
         if (request.GetMessageType() == TiledDashHeader::MPD_REQUEST) {
             ServeMpdFile(socket, request,from);
@@ -180,7 +173,6 @@ void TiledDashServer::ReceivedDataCallback(Ptr<Socket> socket) {
         }
     }
 }
-
 void TiledDashServer::SendCallback(Ptr<Socket> socket, uint32_t availableBufferSize) {
     NS_LOG_FUNCTION(this << socket << availableBufferSize);
     
@@ -191,18 +183,16 @@ void TiledDashServer::SendCallback(Ptr<Socket> socket, uint32_t availableBufferS
         if (state.unsentPacket || state.totBytes < state.maxBytes) {
             // Continue sending data
             SendTileData(socket, Address()); // from address not needed for continuation
-             //Simulator::Schedule(Seconds(0.1), &TiledDashServer::SendTileData, this, socket, Address());
         }
     }
 }
-
 
 TiledDashHeader TiledDashServer::ParseRequest(Ptr<Packet> packet) {
     TiledDashHeader header;
     packet->RemoveHeader(header); // Deserialize header from packet
     return header;
 }
-
+//new 07.09
 void TiledDashServer::ServeMpdFile(Ptr<Socket> socket, const TiledDashHeader& request, Address from) {
     NS_LOG_FUNCTION(this << socket << " VideoName: " << request.GetVideoName());
     
@@ -315,7 +305,7 @@ void TiledDashServer::ServeMpdFile(Ptr<Socket> socket, const TiledDashHeader& re
         }
     }
 }
-
+//
 void TiledDashServer::ServeTileFile(Ptr<Socket> socket, const TiledDashHeader& request, Address from) {
     std::string tileConfigStr = std::to_string(request.GetHorTiles()) + "X" + std::to_string(request.GetVerTiles());
     
@@ -326,8 +316,17 @@ void TiledDashServer::ServeTileFile(Ptr<Socket> socket, const TiledDashHeader& r
                          << " TileId: " << request.GetTileId() 
                          << " Quality: " << request.GetQuality());
     
+    // FIX K13: the duration was cast to int, so 0.5 s became "D0" and no tile file was found.
+    // Whole-second durations keep the old name ("D1"); other values keep their decimals ("D0.5").
+    std::ostringstream durStr;
+    double segDur = request.GetSegmentDuration();
+    if (std::fabs(segDur - std::round(segDur)) < 1e-9) {
+        durStr << static_cast<int>(std::round(segDur));
+    } else {
+        durStr << segDur;
+    }
     std::string filename = m_serverFolder + "/" + request.GetVideoName() + "/T" + tileConfigStr +
-                           "-D" + std::to_string(static_cast<int>(request.GetSegmentDuration())) + 
+                           "-D" + durStr.str() + 
                            "-S" + std::to_string(request.GetSegmentId()) + ".csv";
     
     std::vector<std::vector<uint32_t>> tileSizes = LoadTileSizes(filename);
@@ -344,7 +343,6 @@ void TiledDashServer::ServeTileFile(Ptr<Socket> socket, const TiledDashHeader& r
             entry.segmentId = request.GetSegmentId();
             entry.tileId = request.GetTileId();
             entry.quality = request.GetQuality();
-            //tileSize=2500;//testing 2500
             entry.tileSize = tileSize; //tileSize;
             
             InetSocketAddress inetAddr = InetSocketAddress::ConvertFrom(from);
@@ -357,8 +355,7 @@ void TiledDashServer::ServeTileFile(Ptr<Socket> socket, const TiledDashHeader& r
             SocketState& state = m_socketStates[socket];
             state.maxBytes = tileSize;
             state.totBytes = 0;
-            state.sendSize = std::min(static_cast<uint32_t>(1460), tileSize);//
-            //state.sendSize = std::min(static_cast<uint32_t>(536), tileSize); //default Ns-3
+            state.sendSize = std::min(static_cast<uint32_t>(1460), tileSize);//bio 1024,za pravi test 1472,1460, 1448 do 21.12
             state.connected = true;
             
             // Setup response header
@@ -417,7 +414,8 @@ void TiledDashServer::ServeTileFile(Ptr<Socket> socket, const TiledDashHeader& r
         socket->Send(errPacket);
     }
 }
-
+// Add this new method to handle bulk sending (add to both .h and .cc files):
+// FIXED VERSION:
 void TiledDashServer::SendTileData(Ptr<Socket> socket, const Address& from) {
     NS_LOG_FUNCTION(this << socket);
     
@@ -429,7 +427,7 @@ void TiledDashServer::SendTileData(Ptr<Socket> socket, const Address& from) {
     
     SocketState& state = it->second;
     
-    //  #1: Proper condition - only check if we have more bytes to send
+    // FIX #1: Proper condition - only check if we have more bytes to send
     while (state.totBytes < state.maxBytes) {  // Removed the "maxBytes == 0" condition
         
         uint64_t toSend = state.sendSize;
@@ -493,7 +491,7 @@ void TiledDashServer::SendTileData(Ptr<Socket> socket, const Address& from) {
         }
     }
     
-    //  #2: Always check for completion, with better logging
+    // FIX #2: Always check for completion, with better logging
     if (state.totBytes >= state.maxBytes) {
         NS_LOG_INFO("Tile transfer completed: " << state.totBytes << "/" << state.maxBytes << 
                    " bytes sent for socket " << socket);
@@ -507,7 +505,7 @@ void TiledDashServer::SendTileData(Ptr<Socket> socket, const Address& from) {
                     " bytes sent, waiting for buffer space");
     }
 }
-
+//iznad dodano do zvjezdice
 
 std::vector<std::vector<uint32_t>> TiledDashServer::LoadTileSizes(const std::string& filename) {
     std::vector<std::vector<uint32_t>> tileSizesVector; // Renamed to avoid conflict
@@ -542,6 +540,5 @@ std::vector<std::vector<uint32_t>> TiledDashServer::LoadTileSizes(const std::str
     }
     return tileSizesVector;
 }
-
 
 } // namespace ns3

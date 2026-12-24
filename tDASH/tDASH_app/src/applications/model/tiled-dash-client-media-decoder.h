@@ -50,29 +50,28 @@ public:
     Time GetSegmentPlayoutTime(uint32_t segmentId);
     std::vector<uint32_t> findHorizonSegments(Time fovHorizon);
     PlayoutState GetPlayoutState() const { return m_playoutState; }
-    //void SetPlayoutState(PlayoutState s) {m_playoutState=s;}
     Time GetTotalStallTime() const { return m_totalStallTime; }
     bool IsBuffering() const { return m_isBuffering; }
-    
     void ChangeFovScores();
     void ScheduleFovChange();
-    
     void NotifyBufferStateChange(PlayoutState newState);
-   
     void CheckAndHandleRebuffering();
-    
     void HandleBufferDepletion();
     Time m_receiveTime;
     Time GetReceiveTileTime(uint32_t segmentId, uint32_t tileId){return m_receiveTime;}
     uint32_t GetCurrentSegmentId() const{return m_currentSegmentId;}
     uint32_t GetInitialBufferingDuration() const{return static_cast<uint32_t>(m_initialBufferingDuration.GetSeconds());}
+    // FIX K13: full-precision value (the getter above truncates to whole seconds)
+    Time GetInitialBufferingTime() const { return m_initialBufferingDuration; }
 private:
+    // FIX K25: single entry point for starting a stall
+    void EnterRebuffering();
     // Core state management
     void UpdatePlayoutState();
     void ScheduleConsumeTiles();
     void RequestMissingTiles();
     std::string GetStateString(PlayoutState state);
-    
+    //dodamo flag 02.08
     bool m_isRequestingTiles = false; 
 
     // Client reference
@@ -102,12 +101,14 @@ private:
     // Logging support
     uint32_t m_logSegId;
     uint32_t m_logTileId;
-    
     EventId m_fovChangeEvent;  // Event for scheduling FoV changes
     uint32_t m_fovChangeCount; // Counter for cycling through patterns
     bool m_autoFovChangeEnabled; // Flag to enable/disable auto FoV changes
+
+    //dodano added new 07.08 ovo je ovdje za buffer logiku koja je upitnik kao ce se uraditi
 };
 
 } // namespace ns3
 
 #endif // TILED_DASH_CLIENT_MEDIA_DECODER_H
+

@@ -2,7 +2,6 @@
 #include "tiled-dash-client.h" // Required for Ptr<TiledDashClient>
 #include "tiled-dash-client-network-manager.h" // For m_client->GetNetworkManager()
 
-
 #include "ns3/log.h"
 #include "ns3/simulator.h"
 #include "ns3/socket.h"
@@ -24,7 +23,6 @@ namespace ns3 {
 NS_LOG_COMPONENT_DEFINE("TiledDashClientNetworkTracker");
 
 NS_OBJECT_ENSURE_REGISTERED(TiledDashClientNetworkTracker);
-
 
 TypeId
 TiledDashClientNetworkTracker::GetTypeId(void) {
@@ -74,8 +72,7 @@ TiledDashClientNetworkTracker::TiledDashClientNetworkTracker()
         : m_samplingInterval(Seconds(1.0)),
           m_samplingWindow(10),
           m_exponentialWeight(0.4),
-          //Path to your throughput Trace file
-          m_throughputTraceFile("Desktop/ns-allinone-3.44/ns-3.44/throughput-trace.txt"),
+          m_throughputTraceFile("/home/etftk/Desktop/ns-allinone-3.49.tar./ns-allinone-3.49/ns-3.49/throughput-trace.txt"),
           m_samplingMethod(ThroughputSamplingMethod::TILE_BASED), // Default
           m_estimationMethod(ThroughputEstimationMethod::AVERAGE), // Default
           m_client(nullptr),
@@ -141,7 +138,9 @@ TiledDashClientNetworkTracker::DoInitialize() {
                       "Client and its NetworkManager must be set when using time-based throughput sampling.");
         // NetworkManager will be configured by TiledDashClient to call ActivateTimedThroughput.
         // NetworkManager's CollectThroughputSamples will then call this->SubmitThroughput(nullptr, rate).
-        NS_LOG_INFO("Time-based sampling enabled. NetworkManager should be active.");
+        // FIX K5: nothing ever started the periodic sampling, so TIME_BASED always estimated 0
+        m_client->GetNetworkManager()->ActivateTimedThroughput(m_samplingInterval);
+        NS_LOG_INFO("Time-based sampling enabled every " << m_samplingInterval.GetSeconds() << "s.");
     }
 
     if (m_estimationMethod == ThroughputEstimationMethod::IDEAL_TP) {
@@ -199,13 +198,12 @@ void
 TiledDashClientNetworkTracker::SetClient(Ptr<TiledDashClient> client) {
     m_client = client;
 }
-
+//doane metode ove dole 16.08- ako bi se radio prediction throughputa da imamo trace file pocetni
 void
 TiledDashClientNetworkTracker::SetClientId(uint32_t clientId) {
     m_clientId = clientId;
     InitializeThroughputLogging();
     StartPeriodicLogging();
-    //01.11
     InitializeNetRateLogging();
     StartPeriodicNetRateLogging();
 }
@@ -222,8 +220,7 @@ void
 TiledDashClientNetworkTracker::InitializeNetRateLogging() {
     // Create CSV log file name connected to client ID
     std::stringstream ss;
-    //Where the logging will be done
-    ss << "Desktop/ns-allinone-3.44/ns-3.44/netrate_throughput_client_"
+    ss << "/home/etftk/Desktop/ns-allinone-3.49.tar./ns-allinone-3.49/ns-3.49/netrate_throughput_client_"
        << m_clientId << ".csv";
     m_netRateLogFileName = ss.str();
 
@@ -273,7 +270,7 @@ TiledDashClientNetworkTracker::PeriodicNetRateLog() {
                                            &TiledDashClientNetworkTracker::PeriodicNetRateLog, this);
     } else {
         // If the file closed unexpectedly, cancel the event
-        if (m_netRateLoggingEvent.IsRunning()) {
+        if (m_netRateLoggingEvent.IsPending()) {
             Simulator::Cancel(m_netRateLoggingEvent);
         }
     }
@@ -281,7 +278,7 @@ TiledDashClientNetworkTracker::PeriodicNetRateLog() {
 
 void
 TiledDashClientNetworkTracker::CloseNetRateLogging() {
-    if (m_netRateLoggingEvent.IsRunning()) {
+    if (m_netRateLoggingEvent.IsPending()) {
         Simulator::Cancel(m_netRateLoggingEvent);
     }
     if (m_netRateLogFile.is_open()) {
@@ -289,15 +286,14 @@ TiledDashClientNetworkTracker::CloseNetRateLogging() {
         NS_LOG_INFO("10ms NetRate/Throughput log file closed for client " << m_clientId);
     }
 }
-
+//end of adding
+///Stari kod
 void
 TiledDashClientNetworkTracker::InitializeThroughputLogging() {
     // Create throughput log file name
     std::stringstream ss;
-    //Location of logging files
-    ss << "Desktop/ns-allinone-3.44/ns-3.44/throughput_traces_client_"<< m_clientId << ".txt";
+    ss << "/home/etftk/Desktop/ns-allinone-3.49.tar./ns-allinone-3.49/ns-3.49/throughput_traces_client_"<< m_clientId << ".txt";
     m_throughputLogFileName = ss.str();
-    //nove dvije linije dodane
     m_isLoggingActive = false;
     m_currentThroughput = 0.0;
 
@@ -327,7 +323,7 @@ TiledDashClientNetworkTracker::LogThroughput(double throughput, Time timestamp) 
 
 void
 TiledDashClientNetworkTracker::CloseThroughputLogging() {
-    if (m_loggingEvent.IsRunning()) {
+    if (m_loggingEvent.IsPending()) {
         Simulator::Cancel(m_loggingEvent);
     }
     m_isLoggingActive = false;
@@ -336,7 +332,7 @@ TiledDashClientNetworkTracker::CloseThroughputLogging() {
         NS_LOG_INFO("Throughput log file closed for client " << m_clientId);
     }
 }
-
+////novooo
 // New method to start periodic logging
 void
 TiledDashClientNetworkTracker::StartPeriodicLogging() {
@@ -359,7 +355,8 @@ TiledDashClientNetworkTracker::PeriodicLog() {
                                            &TiledDashClientNetworkTracker::PeriodicLog, this);
     }
 }
-
+//////
+//
 void
 TiledDashClientNetworkTracker::SubmitThroughput(Ptr<Socket> socket, double throughput) {
     NS_LOG_FUNCTION(this << (socket ? socket->GetNode()->GetId() : -1) << throughput); // Log node ID or -1 for nullptr
@@ -371,10 +368,7 @@ TiledDashClientNetworkTracker::SubmitThroughput(Ptr<Socket> socket, double throu
 
     std::deque<double>& history = m_throughputHistory[socket]; // Creates entry if not exists
     history.push_back(throughput);
-    //Logging component
-    //LogThroughput(throughput, Simulator::Now());
-    //
-    //m_lastSampleTime[socket] = Simulator::Now();
+    m_currentThroughput = throughput; // FIX K16: was never updated, so the periodic throughput log always wrote 0
     while (history.size() > m_samplingWindow) {
         history.pop_front();
     }
@@ -385,7 +379,6 @@ TiledDashClientNetworkTracker::SubmitThroughput(Ptr<Socket> socket, double throu
         NS_LOG_INFO("Submitted throughput for socket " << socket << ": " << throughput << " bps. History size: " << history.size());
     }
 }
-
 double
 TiledDashClientNetworkTracker::EstimateSocketThroughput(Ptr<Socket> socket) {
     NS_LOG_FUNCTION(this << socket);
@@ -421,7 +414,6 @@ TiledDashClientNetworkTracker::EstimateSocketThroughput(Ptr<Socket> socket) {
 double
 TiledDashClientNetworkTracker::EstimateOverallThroughput() {
     NS_LOG_FUNCTION(this);
-    //NS_LOG_INFO("In estimated overall");
     if (m_estimationMethod == ThroughputEstimationMethod::IDEAL_TP) {
         NS_LOG_INFO("Estimating overall throughput (IDEAL): " << m_currentIdealThroughput << " bps");
         return m_currentIdealThroughput;
@@ -483,15 +475,6 @@ TiledDashClientNetworkTracker::EstimateOverallThroughput() {
         if (pair.first == nullptr || pair.second.empty()) { // Skip nullptr key (overall) or empty histories
             continue;
         }
-        //Testing the socket histroy-work in progress
-        //auto tsIt = m_lastSampleTime.find(pair.first);
-        //if (tsIt != m_lastSampleTime.end()) {
-        //    Time age = Simulator::Now() - tsIt->second;
-        //    Time staleThreshold = (m_samplingInterval > Time(0)) ? m_samplingInterval * 2 : Seconds(2.0);
-        //    if (age > staleThreshold) {
-        //        continue;
-        //    }
-        //}
         const std::deque<double>& socketHist = pair.second;
         double socketEstimate = 0.0;
         switch (m_estimationMethod) { // Must be AVERAGE or EXP_AVG here
@@ -515,14 +498,10 @@ TiledDashClientNetworkTracker::EstimateOverallThroughput() {
         NS_LOG_INFO("Tile-based sampling: No active socket histories to estimate overall throughput.");
         return 0.0;
     }
-    //double finalEstimate = totalAggregatedThroughput / (activeSocketHistories*16); //times num of users
-    double finalEstimate=totalAggregatedThroughput/activeSocketHistories;
-    //double finalEstimate=totalAggregatedThroughput;
-    //double finalEstimate = totalAggregatedThroughput / 3;
+    double finalEstimate=totalAggregatedThroughput/activeSocketHistories; //bilo odkomentarisano ovaj dio 27.05.2026
     NS_LOG_INFO("Estimating overall throughput (TILE_BASED, average of " << activeSocketHistories << " sockets): " << finalEstimate << " bps");
     return finalEstimate;
 }
-
 
 double
 TiledDashClientNetworkTracker::CalculateAverageThroughput(const std::deque<double>& history) const {

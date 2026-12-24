@@ -1,3 +1,4 @@
+//buffer 04.08 sa mojom varijablom isto buffer i 05.08 i 06.08 buffer
 // tiled-dash-client-media-buffer.h
 #ifndef TILED_DASH_CLIENT_MEDIA_BUFFER_H
 #define TILED_DASH_CLIENT_MEDIA_BUFFER_H
@@ -12,9 +13,6 @@
 #include <fstream>
 #include <iostream>
 #include <queue>
-
-//#include <H5Cpp.h>
-
 
 namespace ns3 {
 class TiledDashClient;
@@ -85,20 +83,18 @@ public:
   void IncrementBufferLevel();
   void DecrementBufferLevel(); 
   bool IsSegmentFullyViewed(uint32_t segmentId);
-  bool HasMinViewedTiles(uint32_t segmentId); //06.08
+  bool HasMinViewedTiles(uint32_t segmentId); //varijabla za novi buffer 06.08
   void SetClientAndRunId(uint32_t clientId, uint32_t runId ){m_clientId=clientId;m_runId=runId;}
-  // 10.08
   void CheckBufferLevel();
-  // 11.08
   bool IsSegmentFullyTiled(uint32_t segmentId);
-  // 25.08
+    // FIX K25/K26: playable = at least minTiles downloaded AND every viewport (fovScore 0) tile downloaded
+  bool IsSegmentPlayable(uint32_t segmentId, const std::vector<int>& fovScores);
+  // FIX K25: lets the decoder check whether the segment it asked for was actually consumed
+  uint32_t GetConsumedSegment() const { return m_consumedSegment; }
   void PeriodicUpdate();
-  // 09.09
   bool IsFull() {return m_isFull;}
-  // 22.9
   void StopApplication(); 
   bool endPlayout(uint32_t segmentId);
-
 
 private:
   // Core buffer components
@@ -108,7 +104,7 @@ private:
   uint32_t m_nTiles; 
   uint32_t m_consumedSegment;
   uint32_t m_maxBufferedSegments;
-  uint32_t m_lastFullyViewedSegment;
+  uint32_t m_lastFullyViewedSegment;//nova varijabla 06.08
   bool m_isFull;
   
   // Enhanced buffer duration tracking
@@ -129,10 +125,10 @@ private:
 
   Time m_lastPlayoutTimeUpdate;
   Time m_lastCumulativeTimeUpdate;
-  //Time m_bufferDuration; 
+  //Time m_bufferDuration; //ovo bi trebalo ici u mediaDecoder
 
   PlayoutState m_lastPlayoutState;
-  //New time variables
+  //nova varijabla
   Time m_bufferDurationLevel;
   std::set<uint32_t> m_deductedSegments;
   //new variables
@@ -141,16 +137,14 @@ private:
   //std::map<uint32_t, Time> m_segmentFetchTime;
   Time m_lastTileFetchCompletionTime;
   Time m_lastTileFetchDuration;
-  //
   int32_t m_lastAccountedSegment;
   //
   // In class declaration--25.08
   std::set<uint32_t> m_segmentsContributingToBuffer;
-  //
   Time m_lastLogTime; 
-  //
   bool m_loggingStopped;
-  //logging
+  bool m_finalFlushDone{false}; ///< True once StopApplication has written the final full snapshot
+  //logovane
   uint32_t viewedRequired;
   uint32_t m_viewedRequiredTiles; // Track cumulative viewed required tiles
 };
@@ -158,5 +152,3 @@ private:
 } // namespace ns3
 
 #endif // TILED_DASH_CLIENT_MEDIA_BUFFER_H
-
-

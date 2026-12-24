@@ -26,6 +26,20 @@ TiledDashClientAbrEngine::GetTypeId (void)
                                    AbrStrategy::ViewportAware, "ViewportAware",
                                    AbrStrategy::UniformViewportQualityAdaptQuality,"UniformViewportQualityAdaptQuality",
                                    AbrStrategy::CenterTileFirstAdaptQuality,"CenterTileFirstAdaptQuality",
+                                   AbrStrategy::ViewportOnlyAdaptQuality, "ViewportOnlyAdaptQuality",
+                                   AbrStrategy::ViewportPlusAdaptQuality, "ViewportPlusAdaptQuality",
+                                   AbrStrategy::Bola360AdaptQuality, "Bola360AdaptQuality",
+                                   AbrStrategy::FlareAdaptQuality, "FlareAdaptQuality",
+                                   AbrStrategy::ProbDashAdaptQuality, "ProbDashAdaptQuality",
+                                   AbrStrategy::PanoAdaptQuality, "PanoAdaptQuality",
+                                   AbrStrategy::SalientVRAdaptQuality, "SalientVRAdaptQuality",
+                                   AbrStrategy::ProbViewportAwareAdaptQuality, "ProbViewportAwareAdaptQuality",
+                                   AbrStrategy::NaiveAdaptQuality, "NaiveAdaptQuality",
+                                   AbrStrategy::MosaicAdaptQuality, "MosaicAdaptQuality",
+                                   AbrStrategy::Bola2DAdaptQuality, "Bola2DAdaptQuality",
+                                   AbrStrategy::Bba2_2DAdaptQuality, "Bba2_2DAdaptQuality",
+                                   AbrStrategy::Elastic2DAdaptQuality, "Elastic2DAdaptQuality",
+                                   AbrStrategy::Logistic2DAdaptQuality, "Logistic2DAdaptQuality",
                                    AbrStrategy::AnotherMethod, "AnotherMethod"))
     ;
   return tid;
@@ -52,7 +66,6 @@ void TiledDashClientAbrEngine::SetAbrAlgorithm(AbrStrategy abrAlgorithm)
 {
     m_abrAlgorithm = abrAlgorithm;
 }
-
 
 std::map<uint32_t, std::vector<int>>
 TiledDashClientAbrEngine::GetSegmentTileQuality (double netRate, uint32_t segmentId, const std::vector<int>& fovScores, Time deadline)
@@ -84,13 +97,58 @@ TiledDashClientAbrEngine::GetSegmentTileQuality (double netRate, uint32_t segmen
   else if(m_abrAlgorithm == AbrStrategy::ViewportPlusAdaptQuality){
     return ViewportPlusAdaptQuality(netRate, segmentId, fovScores, deadline);
   }
+  // FIX K1: these 12 strategies were implemented but never dispatched (they fell through to Simple)
+  else if(m_abrAlgorithm == AbrStrategy::Bola360AdaptQuality){
+    return Bola360AdaptQuality(netRate, segmentId, fovScores, deadline);
+  }
+  else if(m_abrAlgorithm == AbrStrategy::FlareAdaptQuality){
+    return FlareAdaptQuality(netRate, segmentId, fovScores, deadline);
+  }
+  else if(m_abrAlgorithm == AbrStrategy::ProbDashAdaptQuality){
+    return ProbDashAdaptQuality(netRate, segmentId, fovScores, deadline);
+  }
+  else if(m_abrAlgorithm == AbrStrategy::PanoAdaptQuality){
+    return PanoAdaptQuality(netRate, segmentId, fovScores, deadline);
+  }
+  else if(m_abrAlgorithm == AbrStrategy::SalientVRAdaptQuality){
+    return SalientVRAdaptQuality(netRate, segmentId, fovScores, deadline);
+  }
+  else if(m_abrAlgorithm == AbrStrategy::ProbViewportAwareAdaptQuality){
+    return ProbViewportAwareAdaptQuality(netRate, segmentId, fovScores, deadline);
+  }
+  else if(m_abrAlgorithm == AbrStrategy::NaiveAdaptQuality){
+    return NaiveAdaptQuality(netRate, segmentId, fovScores, deadline);
+  }
+  else if(m_abrAlgorithm == AbrStrategy::MosaicAdaptQuality){
+    return MosaicAdaptQuality(netRate, segmentId, fovScores, deadline);
+  }
+  else if(m_abrAlgorithm == AbrStrategy::Bola2DAdaptQuality ||
+          m_abrAlgorithm == AbrStrategy::Bba2_2DAdaptQuality ||
+          m_abrAlgorithm == AbrStrategy::Elastic2DAdaptQuality ||
+          m_abrAlgorithm == AbrStrategy::Logistic2DAdaptQuality){
+    // The 2D algorithms keep state between segments (throughput history, last quality, BBA2/BOLA
+    // state). The requester can ask about the same segment several times (queue refill, missing
+    // tiles, rebuffering), so the decision is made once per segment and then reused.
+    auto cached = m_2dDecisions.find(segmentId);
+    if (cached != m_2dDecisions.end() && cached->second.size() == fovScores.size()) {
+      std::map<uint32_t, std::vector<int>> qualityMap;
+      qualityMap[segmentId] = cached->second;
+      return qualityMap;
+    }
+    std::map<uint32_t, std::vector<int>> result;
+    if (m_abrAlgorithm == AbrStrategy::Bola2DAdaptQuality)        result = Bola2DAdaptQuality(netRate, segmentId, fovScores, deadline);
+    else if (m_abrAlgorithm == AbrStrategy::Bba2_2DAdaptQuality)  result = Bba2_2DAdaptQuality(netRate, segmentId, fovScores, deadline);
+    else if (m_abrAlgorithm == AbrStrategy::Elastic2DAdaptQuality) result = Elastic2DAdaptQuality(netRate, segmentId, fovScores, deadline);
+    else                                                          result = Logistic2DAdaptQuality(netRate, segmentId, fovScores, deadline);
+    m_2dDecisions[segmentId] = result[segmentId];
+    return result;
+  }
   else {
     // Consider a less fatal default or warning
     NS_LOG_WARN("Unknown or unsupported ABR algorithm: " << static_cast<int>(m_abrAlgorithm) << ". Defaulting to SimpleAdaptQuality.");
     return SimpleAdaptQuality (netRate, segmentId, fovScores, deadline);
   }
 }
-
 std::map<uint32_t, std::vector<int>>
 TiledDashClientAbrEngine::SimpleAdaptQuality (double netRate, uint32_t segmentId, const std::vector<int>& fovScores, Time deadline)
 {
@@ -102,13 +160,14 @@ TiledDashClientAbrEngine::SimpleAdaptQuality (double netRate, uint32_t segmentId
   std::vector<uint32_t> neededTileIndices;
   std::vector<uint32_t> lowerQuality;
   for (uint32_t i = 0; i < fovScores.size (); ++i) {
-    if (fovScores[i] >= 0 && fovScores[i]<=3) { // Assuming score >= 0 means the tile is needed.,  && fovScores[i] <= 3
+    if (fovScores[i] >= 0 && fovScores[i]<=3) { // Assuming score >= 0 means the tile is needed.,  && fovScores[i] <= 3, BILO SAMO >=0
       neededTileIndices.push_back (i);
     }
+    //
     else{
       lowerQuality.push_back(i);
     }
-    
+    //
   }
   if (deadline <= Time(0)) {
       NS_LOG_WARN("Deadline is zero or negative. Cannot determine quality. Requesting lowest for needed tiles.");
@@ -121,19 +180,22 @@ TiledDashClientAbrEngine::SimpleAdaptQuality (double netRate, uint32_t segmentId
 
   int bestQuality = -1; // Start with an invalid quality index
   double segmentDurationInSeconds = m_client->GetSegmentDuration().GetSeconds(); 
-  NS_LOG_DEBUG("Quality rates size: "<<m_qualityRates.size());
   NS_LOG_DEBUG("TileIndiciesSize: "<<neededTileIndices.size());
   for (uint32_t q_idx = 0; q_idx < m_qualityRates.size(); ++q_idx) {   
     NS_LOG_DEBUG("Quality rates size: "<<m_qualityRates[q_idx]);     
-    double tileSizeBits = (m_qualityRates[q_idx] * segmentDurationInSeconds);
+    //double tileSizeBits = (m_qualityRates[q_idx] * segmentDurationInSeconds);
+        // FIX K2: QualityRates is the full-panorama bitrate (as in every other strategy), so one tile is 1/T of it
+    const double totalTiles = std::max(1.0, (double)(m_client->GetHorTiles() * m_client->GetVerTiles()));
+    double tileSizeBits = (m_qualityRates[q_idx] * segmentDurationInSeconds) / totalTiles;
     NS_LOG_DEBUG("Needed tile indicies "<<neededTileIndices.size());
     double totalSizeNeededBits = tileSizeBits* neededTileIndices.size();
     NS_LOG_DEBUG("Total SizeNeededBits "<<totalSizeNeededBits);
+    //double totalSizeNeededBits = tileSizeBits*24;
     // Required network rate to download these needed tiles within the deadline
     NS_LOG_DEBUG("Deadline: "<<deadline.GetSeconds());
     double requiredNetRateBps = (totalSizeNeededBits) / deadline.GetSeconds(); // Convert to bits/sec
     NS_LOG_DEBUG("RequiredNet: "<<requiredNetRateBps<<" NetRate: "<<netRate);
-    if (requiredNetRateBps <= netRate) { 
+    if (requiredNetRateBps <= netRate) { //suggested to add safety margin here 0.8*netrate, 0.85*netrate
       bestQuality = q_idx; // This quality fits,q_idx
     } else {
       // If this quality (and thus any higher quality) doesn't fit, break.
@@ -165,6 +227,9 @@ TiledDashClientAbrEngine::SimpleAdaptQuality (double netRate, uint32_t segmentId
   return qualityMap;
 }
 
+//CHANGING 
+//sa exo player algoritam BILO DO 04.08
+//OD 04.08 updated
 std::map<uint32_t, std::vector<int>>
 TiledDashClientAbrEngine::ViewportAwareAdaptQuality (double netRate, uint32_t segmentId, const std::vector<int>& fovScores, Time deadline)
 {
@@ -207,7 +272,7 @@ TiledDashClientAbrEngine::ViewportAwareAdaptQuality (double netRate, uint32_t se
     perTileSizeBits.push_back((rateBps * segmentDurSec) / T_TOTAL);
   }
 
-  // ----- Budget: netRate * segment duration -----
+  // ----- Budget: netRate * segment duration (as in paper) -----
   double budgetBits = netRate * segmentDurSec;
   NS_LOG_DEBUG("Budget: " << budgetBits << " bits");
 
@@ -274,7 +339,7 @@ TiledDashClientAbrEngine::ViewportAwareAdaptQuality (double netRate, uint32_t se
   qualityMap[segmentId] = tileQualities;
   return qualityMap;
 }
-
+//jos algoritama iz survey
 std::map<uint32_t, std::vector<int>>
 TiledDashClientAbrEngine::UniformViewportQualityAdaptQuality (double netRate, uint32_t segmentId, const std::vector<int>& fovScores, Time deadline)
 {
@@ -527,7 +592,7 @@ TiledDashClientAbrEngine::CenterTileFirstAdaptQuality (double netRate, uint32_t 
   qualityMap[segmentId] = tileQualities;
   return qualityMap;
 }
-
+//Dva nova algo 04.08
 std::map<uint32_t, std::vector<int>>
 TiledDashClientAbrEngine::ViewportOnlyAdaptQuality (
     double netRate, uint32_t segmentId,
@@ -673,7 +738,6 @@ TiledDashClientAbrEngine::ViewportPlusAdaptQuality (
   qualityMap[segmentId] = tileQualities;
   return qualityMap;
 }
-//New additions 05.10
 std::map<uint32_t, std::vector<int>>
 TiledDashClientAbrEngine::Bola360AdaptQuality (double netRate, uint32_t segmentId, const std::vector<int>& fovScores, Time deadline)
 {
@@ -1803,7 +1867,7 @@ TiledDashClientAbrEngine::MosaicAdaptQuality (double netRate, uint32_t segmentId
   qualityMap[segmentId] = tileQualities;
   return qualityMap;
 }
-///////////////////////2D Flat Video algorithms
+///////////////////////2D algorithms
 std::map<uint32_t, std::vector<int>>
 TiledDashClientAbrEngine::Bola2DAdaptQuality (double netRate, uint32_t segmentId, const std::vector<int>& fovScores, Time deadline)
 {
@@ -1881,7 +1945,6 @@ TiledDashClientAbrEngine::Bola2DAdaptQuality (double netRate, uint32_t segmentId
   // ----- Buffer state -----
   double bufferDuration = m_client->GetMediaBuffer()->GetCurrentBufferDuration().GetSeconds();
   const double maxBufferSec = 5.0; //  10.0
- 
  
   // ===== BOLA (BolaTrackSelection.getMaxIndex) =====
   const int BOLA_STATE_STARTUP = 1;
@@ -2003,7 +2066,6 @@ TiledDashClientAbrEngine::Bola2DAdaptQuality (double netRate, uint32_t segmentId
                  << "s delay=" << delayms << "ms selected quality=" << quality);
     targetQ = quality;
   }
- 
  
   if (totalLowestBits > budgetBits) {
     NS_LOG_WARN("Even lowest quality exceeds budget. Keeping lowest quality.");
@@ -2144,7 +2206,6 @@ TiledDashClientAbrEngine::Bba2_2DAdaptQuality (double netRate, uint32_t segmentI
   // Java sampleProcessor.lastSampleDurationMs(): download time of the last segment = its size / measured throughput
   double lastDownloadTimeSec = (netRate > 0) ? m_lastSegmentBits2D / netRate : 0.0;
  
- 
   // ===== BBA2 (Bba2TrackSelection.calculateSelectedIndex) =====
   int targetQ = 0;
   if (dataNotAvailable) {
@@ -2244,7 +2305,6 @@ TiledDashClientAbrEngine::Bba2_2DAdaptQuality (double netRate, uint32_t segmentI
     NS_LOG_DEBUG("Bba2_2D: reservoir=" << reservoir << "s SFT=" << SFT << "s BBA1 mode=" << m_bba2StaticAlgPar2D
                  << " selected quality=" << targetQ);
   }
- 
  
   if (totalLowestBits > budgetBits) {
     NS_LOG_WARN("Even lowest quality exceeds budget. Keeping lowest quality.");
@@ -2385,7 +2445,6 @@ TiledDashClientAbrEngine::Elastic2DAdaptQuality (double netRate, uint32_t segmen
   // Java sampleProcessor.lastSampleDurationMs(): download time of the last segment = its size / measured throughput
   double lastDownloadTimeSec = (netRate > 0) ? m_lastSegmentBits2D / netRate : 0.0;
  
- 
   // ===== Elastic (ElasticTrackSelection.updateSelectedTrack / calculateSelectedIndex) =====
   const int elasticAverageWindow = 5;   // DEFAULT_ELASTIC_AVERAGE_WINDOW
   const double k_p = 0.01;              // DEFAULT_K_P
@@ -2424,7 +2483,6 @@ TiledDashClientAbrEngine::Elastic2DAdaptQuality (double netRate, uint32_t segmen
     }
   }
   NS_LOG_DEBUG("Elastic2D: Selected quality = " << targetQ);
- 
  
   if (totalLowestBits > budgetBits) {
     NS_LOG_WARN("Even lowest quality exceeds budget. Keeping lowest quality.");
@@ -2562,7 +2620,6 @@ TiledDashClientAbrEngine::Logistic2DAdaptQuality (double netRate, uint32_t segme
   double bufferDuration = m_client->GetMediaBuffer()->GetCurrentBufferDuration().GetSeconds();
   const double maxBufferSec = 10.0; // Java sampleProcessor.maxBufferMs() (same value as in ApplyBufferAwareAdjustments)
  
- 
   // ===== Logistic (LogisticTrackSelector.logisticFunction) =====
   int targetQ = 0;
   if (dataNotAvailable) {
@@ -2597,7 +2654,6 @@ TiledDashClientAbrEngine::Logistic2DAdaptQuality (double netRate, uint32_t segme
       targetQ = lastRateQ;
     NS_LOG_DEBUG("Logistic2D: Selected quality = " << targetQ);
   }
- 
  
   if (totalLowestBits > budgetBits) {
     NS_LOG_WARN("Even lowest quality exceeds budget. Keeping lowest quality.");
@@ -2658,5 +2714,3 @@ TiledDashClientAbrEngine::Logistic2DAdaptQuality (double netRate, uint32_t segme
 }
 
 } // namespace ns3
-
-

@@ -13,7 +13,7 @@
 #include <sstream>
 #include <fstream>
 #include <iomanip>
-
+#include <limits>
 namespace ns3 {
 
 NS_LOG_COMPONENT_DEFINE("TiledDashClientFovTracker");
@@ -97,7 +97,6 @@ TiledDashClientFovTracker::GetTypeId(void) {
             ;
     return tid;
 }
-
 void
 TiledDashClientFovTracker::DoInitialize() {
     NS_LOG_FUNCTION(this);
@@ -158,7 +157,8 @@ TiledDashClientFovTracker::TiledDashClientFovTracker()
           m_povDataType(PovDataType::EULER_ANGLES), // Default value
           m_fovPredictionAlgorithm(FovTrackingAlgorithm::IDEAL_FOV),
           m_fovTrackingEvent(), //needs further testing
-          m_projectionType(ProjectionType::EQUIRECTANGULAR) // C++ default
+          m_projectionType(ProjectionType::EQUIRECTANGULAR), // C++ default
+          m_isTracking(false)
 
 {
     NS_LOG_FUNCTION(this);
@@ -168,16 +168,7 @@ TiledDashClientFovTracker::~TiledDashClientFovTracker() {
     NS_LOG_FUNCTION(this);
     NS_LOG_DEBUG("Ending tracking");
     StopTracking();
-    /*
-    if (m_povFileHandle.is_open()) {
-        m_povFileHandle.close();
-    }
-     if (m_predictionFileHandle.is_open()) {
-        m_predictionFileHandle.close();
-    }
-    */
 }
-
 
 void
 TiledDashClientFovTracker::SetPovFile(const std::string& filename) {
@@ -224,7 +215,6 @@ TiledDashClientFovTracker::SetVerFovAngle(double angle) {
     m_verFovAngle = angle;
 }
 
-
 void
 TiledDashClientFovTracker::SetPovDataType(PovDataType type) {
 	m_povDataType = type;
@@ -239,9 +229,6 @@ void
 TiledDashClientFovTracker::SetPredictionAlgorithm(FovTrackingAlgorithm algorithm) {
     m_fovPredictionAlgorithm = algorithm;
 }
-
-
-
 
 void
 TiledDashClientFovTracker::StartTracking() {
@@ -262,11 +249,10 @@ TiledDashClientFovTracker::StartTracking() {
     NS_LOG_DEBUG("StartTracking called. Object address: " << this);
     NS_LOG_DEBUG("StartTracking called. Object address: " << this << ", m_horFovTiles: " << m_horFovTiles << ", m_verFovTiles: " << m_verFovTiles);
     NS_ASSERT_MSG(m_client->GetMediaDecoder() != nullptr, "Decoder must be set before starting tracking.");
-    //NS_ASSERT_MSG(m_fovTrackingEvent.IsExpired(), "Tracking event should not be scheduled yet."); //check
     if (m_isTracking) {
         NS_LOG_WARN("Tracking is already started. Ignoring redundant call.");
         return;
-    } 
+    } //dodan ovaj if
     if (!m_fovTrackingEvent.IsExpired()) {
         NS_LOG_WARN("Cancelling existing FoV tracking event.");
         Simulator::Cancel(m_fovTrackingEvent);
@@ -276,17 +262,21 @@ TiledDashClientFovTracker::StartTracking() {
     NS_ASSERT_MSG(!m_povFile.empty(), "PoV file must be set.");
     m_povFileHandle.open(m_povFile.c_str());
     NS_ASSERT_MSG(m_povFileHandle.is_open(), "Failed to open PoV file.");
-    NS_ASSERT_MSG(!m_predictionFile.empty(), "Prediction file must be set.");
-    m_predictionFileHandle.open(m_predictionFile.c_str());
-    NS_ASSERT_MSG(m_predictionFileHandle.is_open(), "Failed to open Prediction file.");
+        // FIX K36: the prediction file is only read by IDEAL_FOV; LINEAR_REGRESSION now predicts at run time
+    if (m_fovPredictionAlgorithm == IDEAL_FOV) {
+        NS_ASSERT_MSG(!m_predictionFile.empty(), "Prediction file must be set.");
+        m_predictionFileHandle.open(m_predictionFile.c_str());
+        NS_ABORT_MSG_IF(!m_predictionFileHandle.is_open(), "Failed to open Prediction file: " << m_predictionFile);
+    }
+    
     // Schedule the first FoV update
     TrackFoV();
-    m_isTracking = true;
+    m_isTracking = true;// dodano
 }
 
 void TiledDashClientFovTracker::StopTracking() {
     NS_LOG_FUNCTION(this);
-    m_isTracking = false;
+    m_isTracking = false;//dodano
     // Cancel the tracking event if it's running
     if (!m_fovTrackingEvent.IsExpired()) {
         Simulator::Cancel(m_fovTrackingEvent);
@@ -304,7 +294,7 @@ void TiledDashClientFovTracker::StopTracking() {
 void
 TiledDashClientFovTracker::HaltFovTracking() {
     NS_LOG_FUNCTION(this);
-    m_isTracking = false; 
+    m_isTracking = false; //dodano
     if (m_fovTrackingEvent.IsExpired())
     {
       return;
@@ -315,12 +305,17 @@ TiledDashClientFovTracker::HaltFovTracking() {
 void
 TiledDashClientFovTracker::ResumeTrackFov(Time lastStallDur) {
     NS_LOG_FUNCTION(this << lastStallDur);
-    m_isTracking = true; 
-    // Reschedule the FoV update, accounting for the stall duration
-    m_fovUpdateTime += lastStallDur;
-    m_fovTrackingEvent = Simulator::Schedule(m_fovUpdateTime, &TiledDashClientFovTracker::TrackFoV, this);
+    m_isTracking = true; //dodano
+    if (m_horTiles == 1 && m_verTiles == 1) {
+        return; // 1x1 grid: the PoV file is never opened, nothing to resume
+    }
+    // FIX K8: Schedule() is relative to NOW (the end of the stall), so the stall has already passed.
+    // Before, m_fovUpdateTime += lastStallDur delayed tracking by the stall a second time.
+    if (!m_fovTrackingEvent.IsPending()) {
+        m_fovUpdateTime = Seconds(1.0 / m_fovUpdateRate);
+        m_fovTrackingEvent = Simulator::Schedule(m_fovUpdateTime, &TiledDashClientFovTracker::TrackFoV, this);
+    }
 }
-
 void
 TiledDashClientFovTracker::TrackFoV() {
     NS_LOG_FUNCTION(this);
@@ -352,7 +347,7 @@ TiledDashClientFovTracker::TrackFoV() {
             NS_LOG_ERROR("Error parsing Euler angle data from line: " << line);
             return;
         }
-        NS_LOG_WARN("yaw" <<currentPov.yaw <<" pitch "<< currentPov.pitch << " roll "<<currentPov.roll << " timestamp "<< timestampValue);
+        NS_LOG_DEBUG("yaw" <<currentPov.yaw <<" pitch "<< currentPov.pitch << " roll "<<currentPov.roll << " timestamp "<< timestampValue);
         currentPov.timestamp = Seconds(timestampValue);
     }
 
@@ -360,18 +355,17 @@ TiledDashClientFovTracker::TrackFoV() {
     UpdateFovTiles(currentPov);
     PredictFovTiles(currentPov);
 
-
     // Schedule the next FoV update
     m_fovUpdateTime = Seconds(1.0 / m_fovUpdateRate);
+    // do ovih vremena je bilo nacin na koji se updatea, jer je vamo uzimao simulator::now znaci nekad plus to zato je samo prva tri printao
     //m_fovUpdateTime = Simulator::Now() + Seconds(1.0 / m_fovUpdateRate);
     m_fovTrackingEvent = Simulator::Schedule(m_fovUpdateTime, &TiledDashClientFovTracker::TrackFoV, this);
 }
 
-
 void
 TiledDashClientFovTracker::UpdateFovTiles(const PoV& currentPov) {
     NS_LOG_FUNCTION(this);
-    std::vector<int> fovScores = PovToTiles(currentPov); 
+    std::vector<int> fovScores = PovToTiles(currentPov);
     m_currentFovTiles=fovScores;   
     if (m_pastFovTiles.empty()) {
         m_pastFovTiles = fovScores;
@@ -415,14 +409,10 @@ TiledDashClientFovTracker::PredictFovTiles(const PoV& currentPov) {
     std::vector<int> predictedFovScores = PovsToTiles(predictedPovs);
     if (m_predictedFovTiles.empty() || !CompareFovTiles(predictedFovScores, m_predictedFovTiles)) {
         // Notify the tile requester (through the decoder) of the change in predicted FoV tiles.
-        //NS_LOG_WARN("Testing");        
+        //NS_LOG_WARN("TESTIRAM ");        
         std::vector<uint32_t> neededSegmentsIds = m_client->
         GetMediaDecoder()->findHorizonSegments(m_client->GetFovTrackingHorizon());
-        //NS_LOG_WARN("Size of the predicted needed segments"<<neededSegmentsIds.size());
         m_predictedFovTiles = predictedFovScores;
-        //for(auto p:predictedFovScores){
-        //    NS_LOG_WARN("trenutni fov p "<<p);
-        //}
         m_client->GetTileRequester()->UpdateTileRequestQueue(predictedFovScores, neededSegmentsIds); //same as the current fov.
     }
     m_povHistory.pop(); // Remove the oldest PoV from the history
@@ -440,7 +430,6 @@ TiledDashClientFovTracker::PovToTiles(const PoV& pov) {
 
     int totalTiles = m_horTiles * m_verTiles;
     std::vector<int> fovScores(totalTiles, 3); // Initialize all scores to 3 (default)
-    //int minTiles = totalTiles; // was hardcoded 24; now tracks actual grid size
     int minTiles=m_client->GetMediaBuffer()->GetMinTiles();
     // === CALCULATE FOV TILE COVERAGE ===
     double horTileAngle = 360.0 / m_horTiles;
@@ -500,7 +489,7 @@ TiledDashClientFovTracker::PovToTiles(const PoV& pov) {
     double halfHorFov = horFovTiles / 2.0;
     double halfVerFov = verFovTiles / 2.0;
 
-    // --- ANGLE DEFINITION ---
+    // --- KEY FIX ---
     // Horizontal (yaw) is circular: do NOT clamp minX/maxX to [0, m_horTiles-1].
     // Keep the raw (possibly out-of-range / negative) bounds and wrap with modulo
     // when indexing into fovScores. Vertical (pitch) is NOT circular, so it still clamps.
@@ -557,7 +546,7 @@ TiledDashClientFovTracker::PovToTiles(const PoV& pov) {
         }
     }
 
-    // === APPLY MIN TILES LOGIC === (driven by real grid size)
+    // === APPLY MIN TILES LOGIC === (unchanged, now driven by real grid size)
     if (minTiles < (int)fovScores.size()) {
         std::vector<int> selectedTiles;
 
@@ -565,7 +554,6 @@ TiledDashClientFovTracker::PovToTiles(const PoV& pov) {
             if (fovScores[i] == 0) {
                 selectedTiles.push_back(i);
             }
-            if (selectedTiles.size() >= (size_t)minTiles) break;
         }
 
         if (selectedTiles.size() < (size_t)minTiles) {
@@ -622,31 +610,32 @@ TiledDashClientFovTracker::PovToTiles(const PoV& pov) {
     return fovScores;
 }
 
-
 std::vector<int>
 TiledDashClientFovTracker::PovsToTiles(const std::vector<PoV>& window) {
     NS_LOG_FUNCTION(this);
-    std::vector<int> fovScores(m_horTiles * m_verTiles, 0); // Initialize all scores to 0, m_horTiles * m_verTiles, 24
-    //std::vector<int> fovScores(25, 0); 
-    // Calculate fovScores for each POV in the window and update the combined fovScores
+    const int notSet = std::numeric_limits<int>::max();
+    std::vector<int> fovScores(m_horTiles * m_verTiles, notSet);
+    if (window.empty()) {
+        NS_LOG_WARN("PovsToTiles: empty prediction window, using the current viewport");
+        if (m_currentFovTiles.size() == fovScores.size()) {
+            return m_currentFovTiles;
+        }
+        return std::vector<int>(fovScores.size(), 3);
+    }
     for (const auto& pov : window) {
         std::vector<int> currentFovScores = PovToTiles(pov);
-        for (size_t i = 0; i < fovScores.size(); ++i) {
-            if (currentFovScores[i] >= 0 ) { // Consider only positive scores from individual POVs, dodao ovo manje od 4 && currentFovScores[i] < 4
-                if (fovScores[i] == 0)
-                {
-                    fovScores[i] = currentFovScores[i];
-                }
-                else
-                {
-                  fovScores[i] = std::min(fovScores[i], currentFovScores[i]);
-                }
+        for (size_t i = 0; i < fovScores.size() && i < currentFovScores.size(); ++i) {
+            if (currentFovScores[i] >= 0) {
+                fovScores[i] = std::min(fovScores[i], currentFovScores[i]);
             }
         }
     }
+    for (auto& score : fovScores) {
+        if (score == notSet) score = 4; // never selected by any PoV -> "not requested" (same meaning as in PovToTiles)
+    }
     return fovScores;
 }
-
+//
 bool
 TiledDashClientFovTracker::CompareFovTiles(const std::vector<int>& fovScore1, const std::vector<int>& fovScore2) {
     NS_LOG_FUNCTION(this);
@@ -660,12 +649,10 @@ TiledDashClientFovTracker::CompareFovTiles(const std::vector<int>& fovScore1, co
     }
     return true; // All elements are equal
 }
-//do 27.01
 std::vector<PoV> 
 TiledDashClientFovTracker::PredictIdealFov() { 
     NS_LOG_FUNCTION(this);
-    //static std::deque<PoV> predictedPovs; // Use a static deque to store the predicted POVs
-    std::deque<PoV> predictedPovs; 
+    std::deque<PoV> predictedPovs; //dodavanje pocelo od ovoga bio static
     if (predictedPovs.empty())
     {
         for (int i = 0; i < m_orientationFuture; ++i) {
@@ -728,14 +715,41 @@ TiledDashClientFovTracker::PredictIdealFov() {
         predictedPovs.pop_front();
         predictedPovs.push_back(newPredictedPov);
     }
-    //Logging component
-    //for (const auto& pov : predictedPovs) {
-    //    NS_LOG_WARN("Vrijeme: " << pov.timestamp.GetSeconds() << "s | " <<
-    //              "Yaw: " << pov.yaw << ", Pitch: " << pov.pitch << ", Roll: " << pov.roll);
-    //}
     return std::vector<PoV>(predictedPovs.begin(), predictedPovs.end());
 }
 
+// FIX K36: run-time linear-regression predictor. Uses the last m_orientationHistory PoV samples
+// (m_povHistory) and extrapolates m_orientationFuture samples ahead.
+std::vector<PoV>
+TiledDashClientFovTracker::PredictLinearRegressionFov() {
+    NS_LOG_FUNCTION(this);
+    std::vector<PoV> history;
+    std::queue<PoV> copy = m_povHistory;
+    while (!copy.empty()) {
+        history.push_back(copy.front());
+        copy.pop();
+    }
+    std::vector<PoV> predicted;
+    if (history.empty()) {
+        return predicted;
+    }
+    // Make the angles continuous before fitting a line: pitch in (180,360) means a negative pitch, and
+    // yaw jumps of more than 180 degrees are wrap-arounds (359 -> 0), not real head motion.
+    for (auto& p : history) {
+        if (p.pitch > 180.0) p.pitch -= 360.0;
+    }
+    for (size_t i = 1; i < history.size(); ++i) {
+        double diff = history[i].yaw - history[i - 1].yaw;
+        while (diff > 180.0) { history[i].yaw -= 360.0; diff -= 360.0; }
+        while (diff < -180.0) { history[i].yaw += 360.0; diff += 360.0; }
+    }
+    for (int f = 1; f <= m_orientationFuture; ++f) {
+        PoV p = PredictLinearRegression(history, f); // wraps yaw back into [0, 360)
+        p.timestamp = Simulator::Now() + Seconds(f / m_fovUpdateRate);
+        predicted.push_back(p);
+    }
+    return predicted;
+}
 PoV
 TiledDashClientFovTracker::QuaternionToEuler(double x, double y, double z, double w, Time timestamp) {
     NS_LOG_FUNCTION(this);
@@ -786,7 +800,7 @@ TiledDashClientFovTracker::EulerToQuaternion(double yaw, double pitch, double ro
     return quaternion;
 }
 
-
+//dodane nove metode za prediction 16.08
 // Function to generate prediction file from original PoV file
 void
 TiledDashClientFovTracker::GeneratePredictionFile(const std::string& inputPovFile, 
@@ -871,14 +885,23 @@ TiledDashClientFovTracker::GenerateIdealFovPrediction(const std::vector<PoV>& or
     }
     
     // Take data starting from history window offset
-    for (size_t i = startIndex; i < originalPovs.size(); ++i) {
-        PoV predictedPov = originalPovs[i];
-        // Adjust timestamp to match the prediction timing
-        // The prediction should be aligned with the current tracking time
-        predictedPov.timestamp = Seconds((i - startIndex) * (1.0 / m_fovUpdateRate));
-        predictedPovs.push_back(predictedPov);
+    // FIX K10: PredictIdealFov() reads m_orientationFuture lines on EVERY tracking step (one window per
+    // step), which is the layout GenerateLinearRegressionPrediction() writes. Before, this function wrote
+    // one line per step, so the reader consumed the file m_orientationFuture times too fast and hit the
+    // end early (and then K11 marked every tile as viewport). Now: one window of the next
+    // m_orientationFuture TRUE samples per step, aligned like the LR generator.
+    if (originalPovs.size() < (size_t)(m_orientationHistory + m_orientationFuture)) {
+        NS_LOG_WARN("Not enough PoV data for history + future window");
+        return predictedPovs;
     }
-    
+    for (size_t currentIndex = startIndex;
+         currentIndex < originalPovs.size() - m_orientationFuture; ++currentIndex) {
+        for (int f = 0; f < m_orientationFuture; ++f) {
+            PoV predictedPov = originalPovs[currentIndex + f];
+            predictedPov.timestamp = Seconds((currentIndex - startIndex + f + 1) * (1.0 / m_fovUpdateRate));
+            predictedPovs.push_back(predictedPov);
+        }
+    }
     return predictedPovs;
 }
 

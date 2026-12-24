@@ -36,7 +36,7 @@ enum ThroughputSamplingMethod {
 enum ThroughputEstimationMethod {
   AVERAGE,
   EXPONENTIAL_AVERAGE,
-  HARMONIC_MEAN, 
+  HARMONIC_MEAN, //dodano 12.1
   IDEAL_TP
   // Add other estimation methods here
 };

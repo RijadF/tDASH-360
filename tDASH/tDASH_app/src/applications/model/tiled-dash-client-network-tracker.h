@@ -49,13 +49,11 @@ public:
     double EstimateOverallThroughput();
     //For testing--if you want to load your own type of file
     void LoadAndPrintThroughputTrace(const std::string& filename);
-    //Throughput Logging
     void SetClientId(uint32_t clientId);
     uint32_t GetClientId() const;
     void InitializeThroughputLogging();
     void LogThroughput(double throughput, Time timestamp);
     void CloseThroughputLogging();
-    //Periodic logging
     void StartPeriodicLogging();
     void PeriodicLog();
     //nobo
@@ -64,7 +62,6 @@ public:
     void StartPeriodicNetRateLogging();
     void PeriodicNetRateLog();
     void CloseNetRateLogging();
-    //void RemoveSocketHistory (Ptr<Socket> socket); 
 
 protected:
     virtual void DoInitialize() override;
@@ -73,7 +70,6 @@ private:
     // Throughput estimation methods
     double CalculateAverageThroughput(const std::deque<double>& history) const;
     double CalculateExponentialAverageThroughput(const std::deque<double>& history, double weight) const;
-    //dodano harmonic mean 12.01
     double CalculateHarmonicMeanThroughput(const std::deque<double>& history) const;
     void UpdateIdealThroughput(); // Reads single value from trace
 
@@ -94,15 +90,12 @@ private:
     std::ifstream m_traceFileStream; // For reading the ideal throughput trace
     double m_currentIdealThroughput; // Stores the single last read ideal throughput value
     EventId m_idealThroughputEvent;
-    //dodano 16.08
     uint32_t m_clientId;  // Add client ID member
     std::ofstream m_throughputLogFile;  // File stream for throughput logging
     std::string m_throughputLogFileName;  // File name for throughput logging
-    //dodano 22.09
     EventId m_loggingEvent;  // To track the scheduled event
     bool m_isLoggingActive;  // To control logging state
     double m_currentThroughput;  // Store current throughput value
-    //01.11
     std::ofstream m_netRateLogFile;
     std::string m_netRateLogFileName;
     ns3::EventId m_netRateLoggingEvent;

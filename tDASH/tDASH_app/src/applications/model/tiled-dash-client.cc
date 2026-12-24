@@ -10,9 +10,6 @@
 #include <fstream>
 #include <iostream>
 
-
-
-
 namespace ns3 {
 
 NS_LOG_COMPONENT_DEFINE ("TiledDashClient");
@@ -176,6 +173,10 @@ TiledDashClient::DeferredStartup()
               << Simulator::Now().GetSeconds() << "s");
   
   m_networkManager->StartApplication();
+  // FIX K4/K5: DoInitialize() (opens the IDEAL trace, starts TIME_BASED sampling) never ran, because
+  // objects made with CreateObject outside a Node are not initialised automatically. Initialize() runs
+  // it once, after the test script has finished configuring the tracker.
+  m_networkTracker->Initialize();
   m_tileRequester->Start();
   m_networkTracker->EstimateOverallThroughput();
   m_mediaDecoder->StartPlayout();
@@ -261,24 +262,32 @@ TiledDashClient::StartApplication ()
   }
   m_fovTracker->SetProjectionType(m_projectionType);
   m_fovTracker->SetPredictionAlgorithm(m_fovTrackingAlgorithm);
+  // FIX K6: the tracker ticks at FovUpdateRate (default 60 Hz) but history/future sample counts were
+  // computed with SensorRate. Both now use SensorRate. SensorRate MUST equal the sampling rate of the
+  // PoV file, because TrackFoV() reads one PoV line per tick.
+  m_fovTracker->SetFovUpdateRate(m_fovSensorRate);
   m_fovTracker->SetOrientationFuture( static_cast<int>((m_fovTrackingHorizon*m_fovSensorRate).GetSeconds()) ); 
   m_fovTracker->SetOrientationHistory(static_cast<int>((m_fovTrackingHistory*m_fovSensorRate).GetSeconds())); 
-  
-  m_fovTracker->SetPredictionFile("/Desktop/ns-allinone-3.44/ns-3.44/videoFiles5/prediction2_1.txt"); //Path to prediction file
+  m_fovTracker->SetPredictionFile("/home/etftk/Desktop/ns-allinone-3.49.tar./ns-allinone-3.49/ns-3.49/videoFiles5/prediction2_1.txt");
   // Set abr engine parameters 
   m_abrEngine->SetQualityRates(m_qualityRates);
 
   // Set decoder parameters
   m_mediaDecoder->SetSegmentDuration (m_segmentDuration);
+  m_mediaDecoder->SetNTiles (m_horTiles * m_verTiles); // FIX K19: decoder tile count was fixed at 24
   
   // Set network manager parameters 
   m_networkManager->SetNumberOfSockets (m_nSockets);
   m_networkManager->SetNode (GetNode());
 
   // Set network tracker parameters
-  //These two lines have to be commented out to be deifned for time-based
-  //m_networkTracker->SetThroughputTraceFile(m_throughputTraceFile);
-  //m_networkTracker->SetSamplingInterval(m_samplingInterval);
+  //changed these two parameters have to be deifned for time-based
+  // FIX K4/K5/K6: these client attributes were never forwarded to the tracker
+  if (!m_throughputTraceFile.empty()) {
+    m_networkTracker->SetThroughputTraceFile(m_throughputTraceFile);
+  }
+  m_networkTracker->SetSamplingInterval(m_samplingInterval);
+  m_networkTracker->SetSamplingMethod(m_throughputSamplingMethod);
   m_networkTracker->SetSamplingWindow(m_samplingWindow);
   m_networkTracker->SetExponentialWeight(m_exponentialWeight);
   m_networkTracker->SetEstimationMethod(m_throughputEstimationMethod);
@@ -288,8 +297,8 @@ TiledDashClient::StartApplication ()
   m_tileRequester->SetVerTiles(m_verTiles);
   m_tileRequester->SetVideoName(m_videoName);
   m_tileRequester->SetSegmentDuration(m_segmentDuration);
-  //m_tileRequester->SetVideoName("360_Google_DoodlesSpotlight_Stories_Back_to_the_Moon_6x4_1000_dash");
   m_tileRequester->SetVideoName(GetVideoName());
+  //m_tileRequester->SetVideoName("Pomerelle_Mountain_Resort-360_Video_5x5_1000_dash");
   // CRITICAL: Only start if not deferred
   if (!m_deferredStart) {
     NS_LOG_INFO("Starting application immediately");
@@ -300,15 +309,21 @@ TiledDashClient::StartApplication ()
   
   NS_LOG_INFO("TiledDashClient::StartApplication finished configuration.");
 }
+
+//novi
 void
 TiledDashClient::StopApplication ()
 {
   NS_LOG_FUNCTION (this); 
+  //TODO: add code to log results? 
+  //moje koemntar: everythin here was commented out----- this is the logic that needs to be implemented. Because it is started and never stopped
+  //Dodao za logovanje ova linija ispod za media buffer
+  //m_mediaBuffer->FlushTileInfoLog(); //logovanje radi al u zadnjoj instanci simulacije
 
   m_networkManager->StopApplication ();
 
-  //m_tileRequester->StopApplication ();
   m_fovTracker->StopTracking();
+  //Code keeps running when StopPlayout is not commented
   //m_mediaDecoder->StopPlayout();
   //m_networkTracker->StopApplication();
   m_mediaBuffer->StopApplication();
@@ -332,6 +347,5 @@ void TiledDashClient::setQualityRateString(std::string qualityRatesString) {
   m_qualityRatesString = qualityRatesString; 
   SetupQualityRates(); 
 }
-
 
 } // namespace ns3

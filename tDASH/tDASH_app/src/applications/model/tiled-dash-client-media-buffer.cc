@@ -8,8 +8,7 @@
 #include <iomanip>
 #include <set>
 
-//#include <H5Cpp.h>   // inside your .cc file
-
+//U media decoderu ukljucen Notify gdje treba i UpdatePlayoutStateVerzija5
 namespace ns3 {
 
 NS_LOG_COMPONENT_DEFINE ("TiledDashClientMediaBuffer");
@@ -42,7 +41,7 @@ TiledDashClientMediaBuffer::GetTypeId (void)
 }
 
 TiledDashClientMediaBuffer::TiledDashClientMediaBuffer()
-    : m_consumedSegment(0), 
+    : m_consumedSegment(0), //bilo na -1 01.09-dao garbage value i to je belaj
       m_isFull(false),
       m_totalStallDuration(Time(0)),
       m_lastStallUpdateTime(Time(0)),
@@ -54,9 +53,9 @@ TiledDashClientMediaBuffer::TiledDashClientMediaBuffer()
       m_actualPlayoutTime(Time(0)),
       m_playoutPaused(false),
       m_bufferDurationLevel(Time(0)), 
-      m_nTiles(24), 
+      m_nTiles(24), //bilo 24
       m_minTiles(24), 
-      //m_nTiles(25), 
+      //m_nTiles(25), //bilo 24
       //m_minTiles(25),
       m_lastFullyViewedSegment(-1),
       m_clientId(0),
@@ -67,7 +66,6 @@ TiledDashClientMediaBuffer::TiledDashClientMediaBuffer()
       m_loggingStopped(false)
 {
     NS_LOG_FUNCTION (this);
-    
     Simulator::Schedule(MilliSeconds(10000), &TiledDashClientMediaBuffer::PeriodicUpdate, this);
     
 }
@@ -77,6 +75,9 @@ TiledDashClientMediaBuffer::~TiledDashClientMediaBuffer ()
     NS_LOG_FUNCTION (this);
 }
 
+// ============================================================================
+// CORE LOGIC FOR BUFFER LEVEL CALCULATION & HELPERS
+// ============================================================================
 uint32_t TiledDashClientMediaBuffer::GetTilesInSegment(uint32_t segmentId) {
     NS_LOG_INFO("=== GetTilesInSegment Debug for segment " << segmentId << " ===");
     
@@ -101,7 +102,7 @@ uint32_t TiledDashClientMediaBuffer::GetTilesInSegment(uint32_t segmentId) {
     NS_LOG_INFO("Final tile count for segment " << segmentId << ": " << count);
     return count;
 }
-
+//nova verezija
 uint32_t TiledDashClientMediaBuffer::GetUnconsumedSegments() {
     NS_LOG_INFO("=== GetUnconsumedSegments Debug ===");
     NS_LOG_INFO("m_consumedSegment: " << m_consumedSegment);
@@ -146,7 +147,6 @@ uint32_t TiledDashClientMediaBuffer::GetUnconsumedSegments() {
     
     return storedSegments;
 }
-
 bool TiledDashClientMediaBuffer::IsSegmentFullyViewed(uint32_t segmentId) {
     auto segmentIt = m_buffer.find(segmentId);
     if (segmentIt == m_buffer.end()) {
@@ -182,11 +182,13 @@ bool TiledDashClientMediaBuffer::IsSegmentFullyViewed(uint32_t segmentId) {
     return (downloadedTiles >= m_minTiles) && 
            (viewedTiles >= tilesWithFovScoreZero); //|| tilesWithFovScoreZero == 0);
 }
-
+// ============================================================================
+// CORE BUFFER METHODS
+// ============================================================================
 void TiledDashClientMediaBuffer::StoreTile(uint32_t segmentId, TileInfo tileData)
 {
     NS_LOG_INFO("StoreTile: Segment " << segmentId << ", Tile " << tileData.tileId << ", Size " << tileData.size);
-    NS_LOG_ERROR("=== StoreTile CALLED === Segment: " << segmentId << ", Tile: " << tileData.tileId << ", Size: " << tileData.size);
+    NS_LOG_DEBUG("=== StoreTile CALLED === Segment: " << segmentId << ", Tile: " << tileData.tileId << ", Size: " << tileData.size); // FIX K18: was NS_LOG_ERROR on every tile
     NS_LOG_FUNCTION(this << segmentId);
     NS_ASSERT_MSG(m_client, "m_client is null");
     UpdateAllMetrics();
@@ -195,7 +197,6 @@ void TiledDashClientMediaBuffer::StoreTile(uint32_t segmentId, TileInfo tileData
     {
         m_buffer[segmentId].resize(m_nTiles);
     }
-    //Added
     if (IsTileBuffered(segmentId, tileData.tileId)) {                // NEW
         NS_LOG_WARN("StoreTile: duplicate S" << segmentId << " T" << tileData.tileId << " ignored");
         return;
@@ -203,7 +204,7 @@ void TiledDashClientMediaBuffer::StoreTile(uint32_t segmentId, TileInfo tileData
     Time currentTime = Simulator::Now();
     
     m_cumulativeCompletionTime += tileData.fetchDuration;
-
+ 
     // Get tiles count BEFORE storing the new tile
     uint32_t tilesBefore = GetTilesInSegment(segmentId);
     
@@ -212,38 +213,29 @@ void TiledDashClientMediaBuffer::StoreTile(uint32_t segmentId, TileInfo tileData
     
     // Get tiles count AFTER storing the new tile
     uint32_t tilesAfter = GetTilesInSegment(segmentId);
-
+ 
     // Only increment BufferDurationLevel when minimum required tiles are downloaded--- bilo u if ,tilesBefore < m_minTiles && 
     if (tilesAfter >= m_minTiles  && segmentId > m_consumedSegment) {
         NS_LOG_INFO("StoreTile: Segment " << segmentId << " now has minimum required tiles. Tiles before: " << tilesBefore << ", tiles after: " << tilesAfter << " (minimum required: " << m_minTiles << ")");
         Time segmentDuration = m_client->GetSegmentDuration();
         Time maxBufferDuration = m_maxBufferedSegments * segmentDuration;
-
+ 
         if(!m_segmentsContributingToBuffer.count(segmentId)){
-            // MODIFIED: Proactive buffer management logic
+            // FIX (BDL drift): every segment that reaches minTiles adds exactly one segment duration,
+            // and ConsumeTiles removes exactly one. Before, a segment completed while the buffer was
+            // "full" added nothing but was still subtracted later, so BDL drifted below the real buffer.
+            m_bufferDurationLevel += segmentDuration;
             if (m_bufferDurationLevel >= maxBufferDuration) {
-                NS_LOG_WARN("StoreTile: Buffer is already full (BDL: " << m_bufferDurationLevel.GetSeconds() 
-                            << "s >= " << maxBufferDuration.GetSeconds() << "s). Not adding more duration for segment " << segmentId);
-                m_isFull = true; // Ensure the full flag is set
-            } else {
-                m_bufferDurationLevel += segmentDuration;
-                if (m_bufferDurationLevel >= maxBufferDuration) {
-                    NS_LOG_WARN("StoreTile: Buffer is already full (BDL: " << m_bufferDurationLevel.GetSeconds() 
-                                << "s >= " << maxBufferDuration.GetSeconds() << "s). Not adding more duration for segment " << segmentId);
-                    m_isFull = true; // Ensure the full flag is set
-                }
-                //
-                if (m_bufferDurationLevel > maxBufferDuration) {
-                    NS_LOG_INFO("StoreTile: Buffer overflow detected. Capping BDL from " << m_bufferDurationLevel.GetSeconds() 
-                                << "s to " << maxBufferDuration.GetSeconds() << "s.");
-                    m_bufferDurationLevel = maxBufferDuration; // Cap the buffer at its max duration
-                }
-                NS_LOG_INFO("BufferDurationLevel: +" << segmentDuration.GetSeconds() << "s for segment " << segmentId 
-                            << ". New BDL: " << m_bufferDurationLevel.GetSeconds() << "s");
+                NS_LOG_INFO("StoreTile: buffer full (BDL " << m_bufferDurationLevel.GetSeconds()
+                            << "s >= " << maxBufferDuration.GetSeconds() << "s)");
+                m_isFull = true;
             }
+            NS_LOG_INFO("BufferDurationLevel: +" << segmentDuration.GetSeconds() << "s for segment " << segmentId
+                        << ". New BDL: " << m_bufferDurationLevel.GetSeconds() << "s");
             
             m_segmentsContributingToBuffer.insert(segmentId);
-
+ 
+            // RESTORED: Handle time difference deduction ONLY during PLAYOUT and FOVCHANGE
         }
         else {
             NS_LOG_INFO("Segment " << segmentId << " already contributed to buffer, skipping buffer level addition");
@@ -252,53 +244,49 @@ void TiledDashClientMediaBuffer::StoreTile(uint32_t segmentId, TileInfo tileData
     
     // Notify the MediaDecoder about the new tile.
     m_client->GetMediaDecoder()->newTileReceived(segmentId, tileData.tileId);
-
+ 
     // Ensure BufferDurationLevel does not go below zero
     m_bufferDurationLevel = std::max(Time(0), m_bufferDurationLevel);
     
     // Check buffer level after all operations
     //CheckBufferLevel();
-
+ 
     NS_LOG_INFO("StoreTile: Current Buffer Level (Calculated) is " << (m_client->GetSegmentDuration() * GetUnconsumedSegments()).GetSeconds() << "s with " << GetUnconsumedSegments() << " unconsumed segments.");
     NS_LOG_INFO("StoreTile: New BufferDurationLevel (Managed) is " << m_bufferDurationLevel.GetSeconds() << "s.");
-
+ 
     if (GetUnconsumedSegments() >= m_maxBufferedSegments)
         m_isFull = true;
+    //ovo dole do 22.09--ove tri linije iznad nisu bile
     // Flush the log after all state changes have occurred
     FlushTileInfoLog();
 }
-// *** NEW METHOD: Check buffer level and trigger rebuffering *** 
+// *** NEW METHOD: Check buffer level and trigger rebuffering *** dodano 09.08
 void TiledDashClientMediaBuffer::CheckBufferLevel()
 {
     NS_LOG_FUNCTION(this);
-    
-    // Only check during PLAYOUT state to avoid false triggers and prevent recursion, (bufferDepleted && m_client->GetMediaBuffer()->GetUnconsumedSegments()==0)// ja prosirio sa getUnconsumed segments
-    if ((m_currentPlayoutState == PLAYOUT)  && (m_bufferDurationLevel <= Time(0) &&m_client->GetMediaBuffer()->GetUnconsumedSegments()==0)) {
-        NS_LOG_WARN("CheckBufferLevel: BufferDurationLevel has reached zero during PLAYOUT! Triggering immediate REBUFFERING notification.");
-        
-        // Set a flag to prevent recursive calls
-        static bool bufferCheckInProgress = false;
-        if (bufferCheckInProgress) {
-            NS_LOG_WARN("CheckBufferLevel: Already processing buffer check, avoiding recursion");
-            return;
-        }
-        
-        bufferCheckInProgress = true;
-        
-        // Go to REBUFFERING
-        NS_LOG_INFO("CheckBufferLevel: Transitioning from PLAYOUT to REBUFFERING due to buffer depletion.");
-        UpdatePlayoutState(REBUFFERING);
-        
-        // Notify the MediaDecoder about buffer depletion
-        if (m_client && m_client->GetMediaDecoder()) {
-            NS_LOG_INFO("CheckBufferLevel: Notifying MediaDecoder to handle buffer depletion.");
-            m_client->GetMediaDecoder()->HandleBufferDepletion();
-        }
-        
-        bufferCheckInProgress = false;
+
+    if ((m_currentPlayoutState == PLAYOUT) && (m_bufferDurationLevel <= Time(0) && GetUnconsumedSegments() == 0)) {
+        NS_LOG_INFO("CheckBufferLevel: buffer empty after consuming segment " << m_consumedSegment
+                    << "; a stall starts only if the next segment is not ready when it is due.");
     }
 }
-
+// FIX K25/K26: a segment can be played when it holds at least minTiles downloaded tiles and every tile
+// in the viewport (fovScore 0) is downloaded.
+bool TiledDashClientMediaBuffer::IsSegmentPlayable(uint32_t segmentId, const std::vector<int>& fovScores)
+{
+    if (m_buffer.find(segmentId) == m_buffer.end()) {
+        return false;
+    }
+    if (GetTilesInSegment(segmentId) < m_minTiles) {
+        return false;
+    }
+    for (uint32_t tileId = 0; tileId < fovScores.size(); ++tileId) {
+        if (fovScores[tileId] == 0 && !IsTileBuffered(segmentId, tileId)) {
+            return false;
+        }
+    }
+    return true;
+}
 bool TiledDashClientMediaBuffer::IsTileBuffered(uint32_t segmentId, uint32_t tileId) {
     NS_LOG_FUNCTION(this << segmentId << tileId);
     NS_LOG_INFO("Bufferd : S"<<segmentId<<" T: "<<tileId);
@@ -331,12 +319,10 @@ uint32_t TiledDashClientMediaBuffer::GetNextSegmentId() {
 
     return nextSegmentToRequest;
 }
-
+//novi update tilestall 06.09
 void TiledDashClientMediaBuffer::UpdateTileStallDuration(uint32_t segmentId, uint32_t tileId, Time stallDuration) {
     NS_LOG_FUNCTION(this << segmentId << tileId << stallDuration);
     NS_LOG_DEBUG("=== UPDATE TILE STALL DURATION CALLED ===");
-    m_buffer[segmentId][tileId].stallDuration = stallDuration;
-    
     // Check if segment exists
     if (m_buffer.find(segmentId) == m_buffer.end()) {
         NS_LOG_DEBUG("Segment " << segmentId << " not found in buffer!");
@@ -367,28 +353,14 @@ void TiledDashClientMediaBuffer::UpdateTileStallDuration(uint32_t segmentId, uin
             NS_LOG_WARN("Tile stall on its level " << m_buffer[segmentId][tileId].stallDuration.GetSeconds() << "s");
         }
     }
+    //ko i za ostale ovo dole prije bilo 3 linije iznad doane
     FlushTileInfoLog();
 }
-
 std::vector<TiledDashClientMediaBuffer::TileConsumptionState>
 TiledDashClientMediaBuffer::ConsumeTiles(uint32_t segmentId, const std::vector<int>& fovScores) {
     NS_LOG_FUNCTION(this << segmentId);
     NS_LOG_INFO("=== ConsumeTiles ENTERED === Segment: " << segmentId);
     NS_LOG_WARN("USAO U CONSUME TILE BUFFER "<<Simulator::Now()<<" with segment "<<segmentId);
-    //Logging
-    //for(auto f:fovScores){
-    //    NS_LOG_WARN("CUrrent fovScores "<<f);
-    //}
-    //for (uint32_t tileId = 0; tileId < fovScores.size(); ++tileId) {
-        // Check if segmentId exists
-    //    if (IsTileBuffered(segmentId,tileId)) {
-    //        NS_LOG_WARN("Segment: " << segmentId 
-    //                      << " | Tile: " << tileId 
-    //                      << " | FoV Score: " << m_buffer[segmentId][tileId].fovScore);
-    //    } else {
-    //        NS_LOG_WARN("Data missing in m_buffer for Segment " << segmentId << " Tile " << tileId);
-    //    }
-    //}
     UpdateAllMetrics();
 
     std::vector<TileConsumptionState> qualityScores;
@@ -408,7 +380,7 @@ TiledDashClientMediaBuffer::ConsumeTiles(uint32_t segmentId, const std::vector<i
     uint32_t availableTiles = 0;
     uint32_t tilesWithFovScoreZero = 0;
     
-    //Mark tiles as viewed ONLY if fovScore == 0
+    // FIXED: Mark tiles as viewed ONLY if fovScore == 0
     for (uint32_t tileId = 0; tileId < fovScores.size(); ++tileId) {
         if (fovScores[tileId] >= 0 && fovScores[tileId]<=3) {  // Tile is required
             if (IsTileBuffered(segmentId, tileId)) {
@@ -447,7 +419,7 @@ TiledDashClientMediaBuffer::ConsumeTiles(uint32_t segmentId, const std::vector<i
 
     // CRITICAL: Consumption based on AVAILABILITY, not viewing status
     // This is the key to maintaining synchronization!,
-    if (availableTiles >= m_minTiles) {
+    if (IsSegmentPlayable(segmentId, fovScores)) {
         NS_LOG_INFO("ConsumeTiles: Segment " << segmentId << " has minimum required tiles available");
         
         // Synchronize with MediaDecoder state
@@ -543,7 +515,7 @@ void TiledDashClientMediaBuffer::SetnTiles(uint32_t nTiles)
 {
     m_nTiles = nTiles;
 }
-
+// In tiled-dash-client-media-buffer.cc
 bool TiledDashClientMediaBuffer::endPlayout(uint32_t segmentId)
 {
     // Compute the end time as (last segment index) * segmentDuration
@@ -569,15 +541,28 @@ void TiledDashClientMediaBuffer::StopApplication()
     }
     
     NS_LOG_INFO("MediaBuffer: Stopping application and logging for client " << m_clientId);
-    
+
+    // The periodic flush is throttled to once per 10 s, so segments consumed after the last
+    // snapshot would otherwise keep their default fovScore of -1 in the log. The guard prevents
+    // re-entry via FlushTileInfoLog -> StopPlayout -> NotifyPlayoutComplete -> StopApplication.
+    if (!m_finalFlushDone)
+    {
+        m_finalFlushDone = true;
+        m_lastLogTime = Simulator::Now() - MilliSeconds(10000);
+        FlushTileInfoLog();
+        if (m_loggingStopped)
+        {
+            return;
+        }
+    }
+
     // Set the flag to stop all future logging
     if(endPlayout(m_client->GetVideoSegments()-1))//bilo 9, bilo 60
         m_loggingStopped = true;
         //m_client->GetNetworkTracker()->CloseNetRateLogging();
     // Perform one final flush of current data
     if (m_clientId > 0 && m_runId > 0) {
-        //string basePATH to your file
-        std::string basePath = "Desktop/ns-allinone-3.44/ns-3.44/";
+        std::string basePath = "/home/etftk/Desktop/ns-allinone-3.49.tar./ns-allinone-3.49/ns-3.49/";
         std::string txtFileName = basePath + "tile_info_log_" + std::to_string(m_clientId) + "_" + std::to_string(m_runId) + ".txt";
         std::string csvFileName = basePath + "tile_info_log_" + std::to_string(m_clientId) + "_" + std::to_string(m_runId) + ".csv";
         
@@ -625,16 +610,14 @@ void TiledDashClientMediaBuffer::StopApplication()
     
     NS_LOG_INFO("MediaBuffer: Application stopped for client " << m_clientId);
 }
-
+//novi FLUSH tile iznad
 void TiledDashClientMediaBuffer::FlushTileInfoLog()
 {
     NS_LOG_FUNCTION(this);
     if(IsSegmentFullyTiled(m_client->GetVideoSegments()-1)){
         m_client->GetNetworkTracker()->CloseNetRateLogging();
     }
-    
     Time currentTime = Simulator::Now();
-    
     if (m_loggingStopped) {
         NS_LOG_DEBUG("FlushTileInfoLog: Logging stopped for client " << m_clientId << ". Skipping log flush.");
         return;
@@ -648,30 +631,29 @@ void TiledDashClientMediaBuffer::FlushTileInfoLog()
     
     // Update the last log time
     m_lastLogTime = currentTime;
+    //--
     if (m_clientId == 0 || m_runId == 0) {
         NS_LOG_INFO("FlushTileInfoLog: ClientId or RunId is not yet set. Skipping logging.");
         return;
     }
     UpdateAllMetrics();
-    //string basePATH to your file
-    std::string basePath = "Desktop/ns-allinone-3.44/ns-3.44/";
+    
+    std::string basePath = "/home/etftk/Desktop/ns-allinone-3.49.tar./ns-allinone-3.49/ns-3.49/";
     std::string txtFileName = basePath + "tile_info_log_" + std::to_string(m_clientId) + "_" + std::to_string(m_runId) + ".txt";
     std::string csvFileName = basePath + "tile_info_log_" + std::to_string(m_clientId) + "_" + std::to_string(m_runId) + ".csv";
     
     std::ofstream txtFile(txtFileName, std::ios::app);
     std::ofstream csvFile(csvFileName, std::ios::app);
     
+    // FIX K32: NS_LOG_ERROR is compiled out of optimized builds, so a wrong log path used to fail silently
+    // and the run produced no tile log. Abort instead, so a missing folder is noticed immediately.
     if (!txtFile.is_open()) {
-        NS_LOG_ERROR("Failed to open TXT file: " << txtFileName);
-        return;
+        NS_FATAL_ERROR("Failed to open TXT file: " << txtFileName << " (does the folder exist?)");
     }
     
     if (!csvFile.is_open()) {
-        NS_LOG_ERROR("Failed to open CSV file: " << csvFileName);
-        txtFile.close();
-        return;
+        NS_FATAL_ERROR("Failed to open CSV file: " << csvFileName << " (does the folder exist?)");
     }
-    
     std::string currentMediaDecoderState = "UNKNOWN";
     Time currentSimulationTime = Simulator::Now();
     
@@ -699,13 +681,10 @@ void TiledDashClientMediaBuffer::FlushTileInfoLog()
     bool isCSVEmpty = (csvFile.tellp() == 0);
     
     if (isCSVEmpty) {
-        //csvFile << "ClientId,RunId,SegmentId,TileId,Quality,Size,FetchDuration,BufferLevel,FovScore,IsViewed,StallDuration,CurrentPlayoutState,SimulationTime,CumulativeCompletionTime,ActualPlayoutTime,BufferDurationLevel,ThroughputBps,NetRate\n";
-        //Without netrate and throughput
-        //csvFile << "ClientId,RunId,SegmentId,TileId,Quality,Size,FetchDuration,RequestTime,ReceiveTime,BufferLevel,FovScore,IsViewed,StallDuration,CurrentPlayoutState,SimulationTime,CumulativeCompletionTime,ActualPlayoutTime,BufferDurationLevel\n";
         csvFile << "ClientId,RunId,SegmentId,TileId,Quality,Size,FetchDuration,RequestTime,ReceiveTime,BufferLevel,FovScore,IsViewed,StallDuration,CurrentPlayoutState,SimulationTime,CumulativeCompletionTime,ActualPlayoutTime,BufferDurationLevel,NetRate\n";
     }
     
-    Time currentBufferDurationCalculated = m_client->GetSegmentDuration() * GetUnconsumedSegments(); 
+    Time currentBufferDurationCalculated = m_client->GetSegmentDuration() * GetUnconsumedSegments(); // This is the old "Buffer Level"
     uint32_t unconsumedSegments = GetUnconsumedSegments();
     
     txtFile << "\n=== Tile Info Log (Client: " << m_clientId << ", Run: " << m_runId << ") - " << currentSimulationTime.GetSeconds() << "s ===\n";
@@ -726,8 +705,7 @@ void TiledDashClientMediaBuffer::FlushTileInfoLog()
     std::sort(segmentIds.begin(), segmentIds.end());
     
     for (uint32_t segmentId : segmentIds) {
-        //const std::vector<TileInfo>& tiles = m_buffer[segmentId];
-        std::vector<TileInfo>& tiles = m_buffer[segmentId];
+        std::vector<TileInfo> tiles = m_buffer[segmentId];
         std::sort(tiles.begin(), tiles.end(), [](const TileInfo& a, const TileInfo& b) {
             return a.requestTime < b.requestTime; // Returns true if 'a' comes before 'b'
         });
@@ -750,7 +728,6 @@ void TiledDashClientMediaBuffer::FlushTileInfoLog()
                         << " | Cumulative Time: " << m_cumulativeCompletionTime.GetSeconds() << "s"
                         << " | Actual Playout Time: " << m_actualPlayoutTime.GetSeconds() << "s"
                         << " | BufferDurationLevel (New): " << m_bufferDurationLevel.GetSeconds() << "s"
-                        //<< " | ThroughputBps: " << tileInfo.throughputBps << "bps"    // Add this line
                         << " | NetRate: " << tileInfo.netRate                     // Add this line
                         << std::endl;
 
@@ -773,12 +750,8 @@ void TiledDashClientMediaBuffer::FlushTileInfoLog()
                         << m_cumulativeCompletionTime.GetSeconds() << ","
                         << m_actualPlayoutTime.GetSeconds() << ","
                         << m_bufferDurationLevel.GetSeconds() << ","
-                        //<< tileInfo.throughputBps << "," // Add this line
                         << tileInfo.netRate              // Add this line
                         << std::endl;
-                //NS_LOG_WARN("Fethc Time "<<tileInfo.requestTime.GetSeconds());
-                //NS_LOG_WARN("Receive Time "<<tileInfo.receiveTime.GetSeconds());
-                // Update the NS_LOG_INFO output
                 NS_LOG_INFO("TileInfo (Client: " << m_clientId << ", Run: " << m_runId << "): Segment " << segmentId
                             << " Tile " << tileInfo.tileId
                             << " Quality " << tileInfo.quality
@@ -793,7 +766,6 @@ void TiledDashClientMediaBuffer::FlushTileInfoLog()
                             << " CumulativeTime " << m_cumulativeCompletionTime.GetSeconds() << "s"
                             << " ActualPlayoutTime " << m_actualPlayoutTime.GetSeconds() << "s"
                             << " BufferDurationLevel (New) " << m_bufferDurationLevel.GetSeconds() << "s"//);
-                            //<< " ThroughputBps " << tileInfo.throughputBps << "bps"    // Add this line
                             << " NetRate " << tileInfo.netRate << "bps");             // Add this line
             }
         }
@@ -816,13 +788,15 @@ void TiledDashClientMediaBuffer::FlushTileInfoLog()
     NS_LOG_INFO("Cumulative completion time: " << m_cumulativeCompletionTime.GetSeconds() << "s");
     NS_LOG_INFO("Unconsumed segments: " << unconsumedSegments);
     NS_LOG_INFO("Simulation time: " << currentSimulationTime.GetSeconds() << "s");
-    
     if(endPlayout(m_client->GetVideoSegments()-1)){//bilo 9
         m_client->GetMediaDecoder()->StopPlayout();
     }
     //
 }
 
+// ============================================================================
+// BUFFER DYNAMICS METHODS
+// ============================================================================
 void TiledDashClientMediaBuffer::UpdateAllMetrics()
 {
     Time currentTime = Simulator::Now();
@@ -834,10 +808,8 @@ void TiledDashClientMediaBuffer::UpdateAllMetrics()
 
     // SIMPLIFIED: Only handle REBUFFERING state time tracking
     if (m_currentPlayoutState == REBUFFERING) {
-        //m_totalStallDuration += timeSinceLastUpdate;
         m_cumulativeCompletionTime += timeSinceLastUpdate;
 
-        
         NS_LOG_INFO("UpdateAllMetrics: During REBUFFERING, added " << timeSinceLastUpdate.GetSeconds() 
                   << "s to cumulative time and all tiles. Total: " << m_cumulativeCompletionTime.GetSeconds() << "s");
     }
@@ -848,7 +820,6 @@ void TiledDashClientMediaBuffer::UpdateAllMetrics()
               << ", BufferDurationLevel=" << m_bufferDurationLevel.GetSeconds() << "s"
               << ", ActualPlayoutTime=" << m_actualPlayoutTime.GetSeconds() << "s");
 }
-
 void TiledDashClientMediaBuffer::UpdatePlayoutState(PlayoutState newState) {
     NS_LOG_FUNCTION(this << "State change from " << GetStateString(m_currentPlayoutState) << " to " << GetStateString(newState));
     
@@ -861,7 +832,6 @@ void TiledDashClientMediaBuffer::UpdatePlayoutState(PlayoutState newState) {
             Time calculatedBufferLevel = m_client->GetSegmentDuration() * GetUnconsumedSegments();
             m_playoutStartTime = Simulator::Now();
             m_totalPlayoutTime = Time(0);
-            //m_bufferDurationLevel=calculatedBufferLevel+Time(Seconds(1)); 
             NS_LOG_INFO("UpdatePlayoutState: Starting playout from BUFFERING. BufferDurationLevel: " << m_bufferDurationLevel.GetSeconds() << "s");
         }
         
@@ -870,8 +840,6 @@ void TiledDashClientMediaBuffer::UpdatePlayoutState(PlayoutState newState) {
             // NEW: If entering REBUFFERING with non-zero buffer, add to actual playout time and reset
             if (m_bufferDurationLevel > Time(0)) {
                 NS_LOG_INFO("UpdatePlayoutState: Entering REBUFFERING with BufferDurationLevel " << m_bufferDurationLevel.GetSeconds() << "s. Adding to ActualPlayoutTime and resetting to zero.");
-                //m_actualPlayoutTime += m_bufferDurationLevel;
-                //m_bufferDurationLevel = Time(0);
             } else {
                 NS_LOG_INFO("UpdatePlayoutState: Entering REBUFFERING with zero BufferDurationLevel.");
             }
@@ -900,7 +868,6 @@ void TiledDashClientMediaBuffer::UpdatePlayoutState(PlayoutState newState) {
         NS_LOG_INFO("UpdatePlayoutState: State updated to " << GetStateString(m_currentPlayoutState) << " at " << Simulator::Now().GetSeconds() << "s with BufferDurationLevel: " << m_bufferDurationLevel.GetSeconds() << "s");
     }
 }
-//*/
 std::string TiledDashClientMediaBuffer::GetStateString(PlayoutState state) const {
     switch (state) {
         case BUFFERING: return "BUFFERING";
@@ -922,7 +889,6 @@ void TiledDashClientMediaBuffer::PeriodicUpdate()
     // Schedule next update,100,10000
     Simulator::Schedule(MilliSeconds(10000), &TiledDashClientMediaBuffer::PeriodicUpdate, this);
 }
-
 
 Time TiledDashClientMediaBuffer::GetTotalPlayoutTime() const {
     if (m_playoutStartTime > Time(0)) {
@@ -946,6 +912,5 @@ bool TiledDashClientMediaBuffer::IsSegmentFullyTiled(uint32_t segmentId)
     // is greater than or equal to the minimum required tiles.
     return GetTilesInSegment(segmentId) >= m_minTiles;
 }
-
 
 } // namespace ns3
